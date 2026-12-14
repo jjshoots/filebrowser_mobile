@@ -247,6 +247,11 @@
   "@errorSessionExpiredOpen": { "description": "Error when open-with cannot start because the session is gone" },
   "errorSessionExpiredUpload": "Cannot upload: session expired. Sign in again.",
   "@errorSessionExpiredUpload": { "description": "Error when an upload cannot start because the session is gone" },
+  "transfersRetryFailed": "Could not retry: {error}",
+  "@transfersRetryFailed": {
+    "description": "Error snackbar when a transfer retry fails before it starts, e.g. the file to upload can no longer be read",
+    "placeholders": { "error": { "type": "String" } }
+  },
   "errorSessionExpiredRetry": "Cannot retry: session expired. Sign in again.",
   "@errorSessionExpiredRetry": { "description": "Error when a transfer retry cannot start because the session is gone" },
   "errorSessionExpiredShare": "Cannot share: session expired. Sign in again.",
@@ -265,6 +270,11 @@
   "@browserUploadingCountFrom": {
     "description": "Snackbar when a folder upload is enqueued",
     "placeholders": { "count": { "type": "int" }, "name": { "type": "String" } }
+  },
+  "browserFolderUploadUnreadable": "{count, plural, =1{1 file could not be read} other{{count} files could not be read}}",
+  "@browserFolderUploadUnreadable": {
+    "description": "Snackbar fragment after a folder upload: number of files in the picked folder that could not be read and were not uploaded",
+    "placeholders": { "count": { "type": "int" } }
   },
   "browserUploadingCount": "Uploading {count} file(s)…",
   "@browserUploadingCount": {

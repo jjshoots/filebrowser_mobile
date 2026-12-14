@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The release workflow
 version in `pubspec.yaml` is bumped on `main`, and uses the matching `## x.y.z`
 section of this file as the release notes.
 
+## 0.4.1
+
+- Fix: "Upload folder" said "No files found" for a folder of photos. The
+  folder is now read through Android's folder picker grant, so every file
+  below it is uploaded, still with no storage permission.
+- Hidden files and folders (name starts with `.`, e.g. photos in the trash)
+  in an uploaded folder are skipped. A file whose size cannot be determined
+  is skipped and counted in the upload message; other read failures show as
+  failed uploads in the transfers list.
+- Fix: a file over 10 MiB uploaded into a folder that does not exist yet on
+  the server (e.g. a sub-folder of an uploaded folder) failed with a server
+  error. The app now creates the missing folders first.
+- Fix: an upload cut off mid-way (lost connection, app closed) no longer
+  leaves a partial file on the server, and no longer destroys the file it
+  was overwriting. Retry now sends the file's current size.
+- Large uploads fail cleanly when the file cannot be read, and a cancel
+  followed by Retry can no longer send the same file twice.
+
 ## 0.4.0
 
 - Sharing now offers two methods everywhere: **Share link** (public server

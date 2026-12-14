@@ -70,7 +70,13 @@ class _TransferTile extends StatelessWidget {
       showErrorSnackBar(messenger, loc.errorSessionExpiredRetry);
       return;
     }
-    await transfers.retry(record, token: token);
+    try {
+      await transfers.retry(record, token: token);
+    } catch (e) {
+      // E.g. the source of an upload can no longer be read: nothing was
+      // re-enqueued, so the record stays failed; say why.
+      showErrorSnackBar(messenger, loc.transfersRetryFailed('$e'));
+    }
   }
 
   @override

@@ -25,6 +25,8 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
 import 'package:filebrowser_mobile/src/api/models.dart';
+import 'package:filebrowser_mobile/src/transfers/chunked_upload_task.dart';
+import 'package:filebrowser_mobile/src/transfers/transfer_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Target server is configurable and defaults to a LOCAL test server — never a
@@ -133,6 +135,70 @@ void main() {
     }
     final got = await download(client.rawDownloadUri(file));
     expect(got, content);
+  });
+
+  test('a chunked upload into a nested folder that does not exist arrives',
+      () async {
+    // A single POST creates missing parents itself; a chunked POST does not
+    // (500 "could not open temp file"), so the task creates them first.
+    final content = List<int>.generate(2500, (i) => (i * 13) % 256);
+    final file = p('new_${stamp}_a/deeper/big.bin');
+    final task = ChunkedUploadTask(
+      client: client,
+      remotePath: file,
+      reader: _BytesReader(content),
+      id: 'it-nested',
+      chunkSize: 1000,
+      maxAttempts: 1,
+    );
+    addTearDown(task.dispose);
+    await task.start();
+
+    expect(task.snapshot.status, TransferStatus.complete);
+    final got = await download(client.rawDownloadUri(file));
+    expect(got, content);
+  });
+
+  test('listDirectory on a missing folder answers 404', () async {
+    // "Upload files" relies on this to tell a removed folder (create it) from
+    // a failed listing (leave it alone).
+    await expectLater(
+      client.listDirectory(p('no_such_folder_$stamp')),
+      throwsA(isA<DioException>()
+          .having((e) => e.response?.statusCode, 'status', 404)),
+    );
+  });
+
+  test('a 0-byte chunked upload into a new folder creates an empty file',
+      () async {
+    final file = p('new_${stamp}_empty/zero.bin');
+    final task = ChunkedUploadTask(
+      client: client,
+      remotePath: file,
+      reader: _BytesReader(const []),
+      id: 'it-empty',
+      maxAttempts: 1,
+    );
+    addTearDown(task.dispose);
+    await task.start();
+
+    expect(task.snapshot.status, TransferStatus.complete);
+    expect(await client.resourceExists(file), isTrue);
+    expect(await download(client.rawDownloadUri(file)), isEmpty);
+  });
+
+  test('ensureDirectory on an existing folder succeeds', () async {
+    final dir = p('existing_dir');
+    await client.makeDirectory(dir);
+    await client.ensureDirectory(dir);
+    expect(await client.resourceExists(dir), isTrue);
+  });
+
+  test('two concurrent ensureDirectory calls for one new folder both succeed',
+      () async {
+    final dir = p('race_$stamp/x/y');
+    await Future.wait([client.ensureDirectory(dir), client.ensureDirectory(dir)]);
+    expect(await client.resourceExists(dir), isTrue);
   });
 
   test('chunked upload conflict: offset-0 chunk 409s without override',
@@ -264,4 +330,18 @@ void main() {
     expect(usage, isNotNull);
     expect(usage!.total, greaterThan(0));
   });
+}
+
+/// An in-memory [ChunkReader] over [_bytes].
+class _BytesReader implements ChunkReader {
+  _BytesReader(List<int> bytes) : _bytes = Uint8List.fromList(bytes);
+
+  final Uint8List _bytes;
+
+  @override
+  Future<int> length() async => _bytes.length;
+
+  @override
+  Future<Uint8List> read(int offset, int length) async =>
+      Uint8List.sublistView(_bytes, offset, offset + length);
 }

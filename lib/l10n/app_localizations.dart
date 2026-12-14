@@ -618,6 +618,12 @@ abstract class AppLocalizations {
   /// **'Cannot upload: session expired. Sign in again.'**
   String get errorSessionExpiredUpload;
 
+  /// Error snackbar when a transfer retry fails before it starts, e.g. the file to upload can no longer be read
+  ///
+  /// In en, this message translates to:
+  /// **'Could not retry: {error}'**
+  String transfersRetryFailed(String error);
+
   /// Error when a transfer retry cannot start because the session is gone
   ///
   /// In en, this message translates to:
@@ -647,6 +653,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Uploading {count} file(s) from \"{name}\"…'**
   String browserUploadingCountFrom(int count, String name);
+
+  /// Snackbar fragment after a folder upload: number of files in the picked folder that could not be read and were not uploaded
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file could not be read} other{{count} files could not be read}}'**
+  String browserFolderUploadUnreadable(int count);
 
   /// Snackbar when file uploads are enqueued
   ///

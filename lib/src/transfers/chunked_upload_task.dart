@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
@@ -13,6 +14,41 @@ import 'transfer_record.dart';
 /// size go out as a single background POST instead (see [TransferService]).
 const int defaultUploadChunkSize = 10 * 1024 * 1024;
 
+/// Where a [ChunkedUploadTask] reads its bytes: a local file or a content URI.
+///
+/// Stateless: no open/close. A task calls it again after pause, resume or
+/// retry, so a reader with a lifetime would be read after it was closed.
+abstract interface class ChunkReader {
+  /// The current byte length of the source, or throws.
+  Future<int> length();
+
+  /// Exactly [length] bytes starting at [offset], or throws. The task checks
+  /// the length too, so a reader that breaks this cannot corrupt an upload.
+  Future<Uint8List> read(int offset, int length);
+}
+
+/// A [ChunkReader] over a file the app can open with `dart:io`. It opens and
+/// closes the file per read, so it holds no handle between chunks.
+final class FileChunkReader implements ChunkReader {
+  FileChunkReader(this.path);
+
+  final String path;
+
+  @override
+  Future<int> length() => File(path).length();
+
+  @override
+  Future<Uint8List> read(int offset, int length) async {
+    final file = await File(path).open();
+    try {
+      await file.setPosition(offset);
+      return await file.read(length);
+    } finally {
+      await file.close();
+    }
+  }
+}
+
 /// One resumable upload, driven chunk-by-chunk through
 /// [FileBrowserClient.uploadChunk] (quantum's offset-header scheme).
 ///
@@ -21,6 +57,11 @@ const int defaultUploadChunkSize = 10 * 1024 * 1024;
 ///
 ///  - Chunks are sent sequentially; `_committed` advances only after a chunk
 ///    is acknowledged, so progress is exact.
+///  - Before the offset-0 chunk of every run the parent folder is created if
+///    missing ([FileBrowserClient.ensureDirectory]): a chunk-mode POST into
+///    a missing folder fails on the server. The task does this itself
+///    because it can start, or be retried by hand, long after the batch that
+///    enqueued it.
 ///  - A transient failure (transport error / 5xx) destroys the server's temp
 ///    file, so the automatic retry **restarts from offset 0** after a backoff
 ///    (status `retrying`), up to [maxAttempts] tries overall.
@@ -30,7 +71,16 @@ const int defaultUploadChunkSize = 10 * 1024 * 1024;
 ///    truncates to the committed offset and keeps its temp file) and aborts
 ///    the in-flight chunk; [resume] continues from `_committed`.
 ///  - [cancel] aborts the in-flight chunk without the pause signal, which
-///    makes the server discard its temp file — nothing is left behind.
+///    makes the server discard its temp file — nothing is left behind. It
+///    settles `canceled` at once and ends the current run (see below).
+///  - A reader failure (an exception, or a chunk of the wrong length) fails
+///    the task at once (or parks it, if a pause was requested): retrying the
+///    network cannot fix the source.
+///  - Only one loop runs per task. [start], [resume] and [cancel] change the
+///    run generation; a loop that wakes from an `await` into a stale
+///    generation returns without touching state, so a cancel (with or without
+///    a Retry after it) during a slow read or a backoff wait leaves no second
+///    loop sending and no second `canceled` snapshot.
 ///
 /// The task reports itself as a stream of immutable [ChunkedUploadRecord]
 /// snapshots; [TransferService] folds those into the unified transfers list.
@@ -40,20 +90,21 @@ class ChunkedUploadTask {
   ChunkedUploadTask({
     required FileBrowserClient client,
     required this.remotePath,
-    required this.localFilePath,
+    required ChunkReader reader,
     required String id,
     this.override = false,
     this.chunkSize = defaultUploadChunkSize,
     this.maxAttempts = 5,
     this.retryBaseDelay = const Duration(seconds: 2),
   })  : _client = client,
+        _reader = reader,
         _id = id,
         assert(chunkSize > 0),
         assert(maxAttempts > 0);
 
   final FileBrowserClient _client;
   final String remotePath;
-  final String localFilePath;
+  final ChunkReader _reader;
   final bool override;
   final int chunkSize;
 
@@ -73,7 +124,16 @@ class ChunkedUploadTask {
   int _attempts = 0;
   CancelToken? _inflight;
   bool _pauseRequested = false;
-  bool _cancelRequested = false;
+
+  /// Run generation: [start] and [resume] bump it before their first await
+  /// and pass the value down; [cancel] bumps it to end the current run. Read
+  /// only through [_live] (and captured by [pause]).
+  int _generation = 0;
+
+  /// True while the run that holds [gen] is the current one. After every
+  /// await, a run tests this before it writes any state or emits; a stale
+  /// run returns and writes nothing.
+  bool _live(int gen) => gen == _generation;
 
   /// Live snapshots; the current one is always available via [snapshot].
   Stream<ChunkedUploadRecord> get updates => _controller.stream;
@@ -85,36 +145,52 @@ class ChunkedUploadTask {
   /// upload is continued with [resume].
   Future<void> start() async {
     if (_status == TransferStatus.running) return;
+    final gen = ++_generation;
     _status = TransferStatus.running;
     _committed = 0;
     _attempts = 0;
     _pauseRequested = false;
-    _cancelRequested = false;
+    // Measured at every start, so a Retry of a source that changed since the
+    // failure uploads its current length.
+    final int total;
     try {
-      _total = await File(localFilePath).length();
-    } on IOException {
-      _settle(TransferStatus.failed);
+      total = await _reader.length();
+    } catch (_) {
+      // Not parked on a pause request: with no length known, a resume would
+      // have nothing to continue from.
+      if (_live(gen)) _settle(TransferStatus.failed);
       return;
     }
+    if (!_live(gen)) return;
+    _total = total;
     _emit(_progress());
-    await _run();
+    await _run(gen);
+    await _flushUpdates();
   }
 
   /// Continues a paused upload from the committed offset (the graceful pause
   /// left the server's temp file truncated exactly there).
   Future<void> resume() async {
     if (_status != TransferStatus.paused) return;
+    final gen = ++_generation;
     _status = TransferStatus.running;
     _pauseRequested = false;
     _emit(_progress());
-    await _run();
+    await _run(gen);
+    await _flushUpdates();
   }
+
+  /// Lets listeners of [updates] (an async broadcast stream) receive the
+  /// final snapshot before [start] or [resume] returns, so a caller that
+  /// awaits them and then reads its subscription sees where the run ended.
+  Future<void> _flushUpdates() => Future<void>.delayed(Duration.zero);
 
   /// Gracefully pauses a running upload: signal the server first (so it
   /// preserves its temp file), then abort the in-flight chunk. Safe to call
   /// between chunks — the loop checks the flag before each send.
   Future<void> pause() async {
     if (_status != TransferStatus.running) return;
+    final gen = _generation;
     _pauseRequested = true;
     try {
       await _client.pauseUpload(remotePath);
@@ -122,74 +198,112 @@ class ChunkedUploadTask {
       // The signal is best-effort: without it an aborted chunk just costs a
       // restart from 0 on resume (the loop detects the lost temp via failure).
     }
-    _inflight?.cancel();
+    // A cancel then Retry during the signal started a new run, whose chunk
+    // this pause must not abort.
+    if (_live(gen) && _pauseRequested) _inflight?.cancel();
   }
 
   /// Cancels the upload. Aborting without the pause signal makes the server
-  /// discard its partial temp file, so no orphan is left behind.
+  /// discard its partial temp file, so no orphan is left behind. The run in
+  /// progress becomes stale, so this is the only `canceled` snapshot.
   void cancel() {
     if (!_status.isActive) return;
-    _cancelRequested = true;
+    ++_generation;
     _inflight?.cancel();
-    // Between chunks (or while paused) there is no in-flight request to abort;
-    // settle immediately. Mid-chunk, the loop's error path settles instead.
-    if (_status != TransferStatus.running || _inflight == null) {
-      _settle(TransferStatus.canceled);
+    _settle(TransferStatus.canceled);
+  }
+
+  Future<void> _run(int gen) async {
+    // A 0-byte file still needs one (empty) chunk in this run, or nothing
+    // would be created on the server while the record says complete.
+    var sentAny = false;
+    while (_status == TransferStatus.running) {
+      if (_haltIfRequested()) return;
+      if (_committed >= _total && (_total > 0 || sentAny)) {
+        _settle(TransferStatus.complete);
+        return;
+      }
+      final length = math.min(chunkSize, _total - _committed);
+      final bytes = await _readChunk(gen, length);
+      if (bytes == null) return;
+      final token = _inflight = CancelToken();
+      try {
+        if (_committed == 0) {
+          // A chunk-mode upload into a missing folder fails on the server,
+          // so every run from offset 0 — first try, automatic restart,
+          // manual Retry — makes sure it exists first.
+          await _client.ensureDirectory(p.posix.dirname(remotePath));
+          if (!_live(gen)) return;
+        }
+        await _client.uploadChunk(
+          remotePath,
+          offset: _committed,
+          totalSize: _total,
+          bytes: bytes,
+          override: override,
+          cancelToken: token,
+          onSendProgress: (sent, _) {
+            if (_live(gen)) {
+              _emitThrottled(_total == 0 ? 1.0 : (_committed + sent) / _total);
+            }
+          },
+        );
+        if (!_live(gen)) return;
+        _committed += bytes.length;
+        sentAny = true;
+        _emit(_progress());
+      } on DioException catch (e) {
+        if (!_live(gen)) return;
+        if (!await _handleChunkError(gen, e)) return;
+      } catch (_) {
+        // Not a network answer (e.g. a token-renewal failure or a bad path):
+        // retrying cannot help, and an escaped error would leave the record
+        // `running` forever.
+        if (!_live(gen)) return;
+        _settle(TransferStatus.failed);
+        return;
+      } finally {
+        if (identical(_inflight, token)) _inflight = null;
+      }
     }
   }
 
-  Future<void> _run() async {
-    final file = await File(localFilePath).open();
-    try {
-      while (_status == TransferStatus.running) {
-        if (_cancelRequested) {
-          _settle(TransferStatus.canceled);
-          return;
-        }
-        if (_pauseRequested) {
-          _pause();
-          return;
-        }
-        if (_committed >= _total) {
-          _settle(TransferStatus.complete);
-          return;
-        }
-        final length = math.min(chunkSize, _total - _committed);
-        await file.setPosition(_committed);
-        final bytes = await file.read(length);
-        final token = _inflight = CancelToken();
-        try {
-          await _client.uploadChunk(
-            remotePath,
-            offset: _committed,
-            totalSize: _total,
-            bytes: bytes,
-            override: override,
-            cancelToken: token,
-            onSendProgress: (sent, _) => _emitThrottled(
-                _total == 0 ? 1.0 : (_committed + sent) / _total),
-          );
-          _committed += bytes.length;
-          _emit(_progress());
-        } on DioException catch (e) {
-          if (!await _handleChunkError(e)) return;
-        } finally {
-          _inflight = null;
-        }
-      }
-    } finally {
-      await file.close();
+  /// Parks a requested pause. Returns true when the loop must stop.
+  bool _haltIfRequested() {
+    if (_pauseRequested) {
+      _pause();
+      return true;
     }
+    return false;
+  }
+
+  /// Reads the next chunk at `_committed`. Returns null when the caller must
+  /// return: the run is stale (superseded or canceled during the read;
+  /// nothing written), it parked as paused (a pause that arrived during the
+  /// read had no request to abort, so it takes effect here, before anything
+  /// is sent), or it settled `failed` (a reader exception or a wrong length).
+  /// Never routes into [_handleChunkError]: a broken source is not a network
+  /// fault.
+  Future<Uint8List?> _readChunk(int gen, int length) async {
+    Uint8List? bytes;
+    try {
+      bytes = await _reader.read(_committed, length);
+    } catch (_) {
+      bytes = null;
+    }
+    if (!_live(gen)) return null;
+    if (_haltIfRequested()) return null;
+    if (bytes == null || bytes.length != length) {
+      _settle(TransferStatus.failed);
+      return null;
+    }
+    return bytes;
   }
 
   /// Decides what a failed chunk means. Returns true when the loop should
   /// keep going (after resetting for an automatic restart), false when the
   /// task has settled or paused.
-  Future<bool> _handleChunkError(DioException e) async {
-    if (_cancelRequested) {
-      _settle(TransferStatus.canceled);
-      return false;
-    }
+  Future<bool> _handleChunkError(int gen, DioException e) async {
     if (_pauseRequested && e.type == DioExceptionType.cancel) {
       _pause();
       return false;
@@ -207,10 +321,8 @@ class ChunkedUploadTask {
     _committed = 0;
     _emit(0);
     await Future<void>.delayed(retryBaseDelay * _attempts);
-    if (_cancelRequested) {
-      _settle(TransferStatus.canceled);
-      return false;
-    }
+    // A cancel (and maybe a Retry) during the wait ended this run.
+    if (!_live(gen)) return false;
     _status = TransferStatus.running;
     _emit(0);
     return true;

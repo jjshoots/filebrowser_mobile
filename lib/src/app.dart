@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/app_localizations.dart';
 import 'auth/auth_controller.dart';
+import 'data/local_tree.dart';
 import 'data/preferences_store.dart';
 import 'transfers/transfer_service.dart';
 import 'ui/browser_screen.dart';
@@ -20,8 +21,12 @@ class FileBrowserApp extends StatelessWidget {
     return MultiProvider(
       providers: [
         Provider<PreferencesStore>.value(value: prefs),
+        // One instance: the browser walks picked folders with it and the
+        // transfer service reads their files and releases their grants.
+        Provider<LocalTree>(create: (_) => ChannelLocalTree()),
         Provider<TransferService>(
-          create: (_) => TransferService()..init(),
+          create: (ctx) =>
+              TransferService(localTree: ctx.read<LocalTree>())..init(),
           dispose: (_, service) => service.dispose(),
         ),
         ChangeNotifierProvider<AuthController>(

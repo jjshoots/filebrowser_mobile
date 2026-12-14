@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/filebrowser_client.dart';
+import '../data/local_tree.dart';
 import 'chunked_upload_task.dart';
 import 'transfer_record.dart';
+import 'upload_source.dart';
 
 /// Maps a user-chosen public directory path (from the SAF directory picker) to
 /// a sub-directory *within* the platform's shared "Downloads" collection, so a
@@ -25,6 +29,61 @@ String sharedDownloadsSubdir(String absoluteDir) {
       (s) => s.toLowerCase() == 'download' || s.toLowerCase() == 'downloads');
   if (idx >= 0) return segs.sublist(idx + 1).join('/');
   return segs.isNotEmpty ? segs.last : '';
+}
+
+/// The size an upload is routed on. [pluginKnowsSize] is false when the
+/// bytes were measured because the provider stated no positive size: the
+/// plugin's single POST re-queries that stated size itself and cannot be
+/// trusted with such a file.
+typedef UploadSize = ({int bytes, bool pluginKnowsSize});
+
+/// Whether an upload of [s] goes to the chunked engine: large files, and any
+/// non-empty file whose size the plugin would get wrong (it would send an
+/// empty body as "complete", or fail). A file that measures 0 bytes takes
+/// the single POST, whose empty body is right for it.
+@visibleForTesting
+bool needsChunkedUpload(UploadSize s) =>
+    s.bytes > defaultUploadChunkSize || (!s.pluginKnowsSize && s.bytes > 0);
+
+/// Headers of a single-POST upload of [bytes] bytes: `Authorization`, the
+/// chunk-mode headers for one chunk of the whole file
+/// ([FileBrowserClient.chunkModeHeaders]), and, for a content-URI upload,
+/// `Content-Disposition` with [contentDispositionName].
+///
+/// Chunk mode is what makes the upload atomic on the server (measured on
+/// v1.4.0): the body goes to a temp file and is moved onto the target only
+/// when all [bytes] arrived. A plain POST writes straight to the target, so a
+/// cut upload leaves a partial file there — or destroys the file it was
+/// overwriting — and a re-run without override is then refused.
+Map<String, String> singlePostHeaders({
+  required String token,
+  required int bytes,
+  String? contentDispositionName,
+}) =>
+    {
+      'Authorization': 'Bearer $token',
+      ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: bytes),
+      // Without this the plugin sends its packed "name + content URI"
+      // filename in the header.
+      if (contentDispositionName != null)
+        'Content-Disposition':
+            'attachment; filename="${Uri.encodeComponent(contentDispositionName)}"',
+    };
+
+/// A [ChunkReader] over a content URI, read through [LocalTree]. It lives
+/// here because this is the one file that knows both the engine and the tree.
+final class UriChunkReader implements ChunkReader {
+  UriChunkReader(this._localTree, this.uri);
+
+  final LocalTree _localTree;
+  final Uri uri;
+
+  @override
+  Future<int> length() => _localTree.size(uri);
+
+  @override
+  Future<Uint8List> read(int offset, int length) =>
+      _localTree.read(uri, offset: offset, length: length);
 }
 
 /// Runs the app's transfers over two engines and folds both into one live
@@ -52,6 +111,13 @@ String sharedDownloadsSubdir(String absoluteDir) {
 ///                    `X-File-Total-Size` headers per chunk — see
 ///                    [FileBrowserClient.uploadChunk].
 class TransferService {
+  /// [localTree] reads files of a picked device folder (content URIs); it
+  /// defaults to the platform channel and is replaced only in tests.
+  TransferService({LocalTree? localTree})
+      : _localTree = localTree ?? ChannelLocalTree();
+
+  final LocalTree _localTree;
+
   static const _group = 'filebrowser';
   // A separate, untracked group for the short-lived open-with cache fetch, so
   // it neither shows up in the transfers list nor is persisted by trackTasks.
@@ -79,6 +145,9 @@ class TransferService {
   final Map<String, String> _sharedTargets = {};
 
   Future<void> init() async {
+    // Taken first: a folder picked while this method still runs has a newer
+    // grant, which the cold-start release below must leave alone.
+    final startedAt = DateTime.now();
     // configureNotification is synchronous and fluent (returns FileDownloader).
     FileDownloader().configureNotification(
       running: const TaskNotification('Transferring', '{filename}'),
@@ -95,6 +164,15 @@ class TransferService {
     // deleted (the receiving app may still be reading them). Purge last
     // session's leftovers on startup so they can't accumulate unbounded.
     await _purgeOpenCache();
+    // Folder grants are never released while the app runs: a queued upload,
+    // a folder between its pick and its first enqueue, or a failed record the
+    // user can still Retry may need one, and none of these is visible to an
+    // in-process idle test. A cold start with an empty upload queue is the one
+    // moment no upload can need a grant (chunked uploads die with the
+    // process), so leftovers of earlier sessions are released here.
+    if ((await FileDownloader().allTasks(group: _group)).isEmpty) {
+      await _releaseFolderGrants(before: startedAt);
+    }
   }
 
   void _ingest(TaskUpdate update) {
@@ -215,59 +293,120 @@ class TransferService {
     return task.filePath();
   }
 
-  /// Enqueue an upload of [localFilePath] to [remotePath] on [client]'s
-  /// current source, picking the engine by size: files above the chunk size
-  /// go through the resumable [ChunkedUploadTask]; smaller ones as a single
+  /// Enqueue an upload of [source] to [remotePath] on [client]'s current
+  /// source, picking the engine by size: files above the chunk size go
+  /// through the resumable [ChunkedUploadTask]; smaller ones as a single
   /// background binary POST (which also keeps running when the app is closed).
   /// [token] authenticates the single-POST path; the chunked path rides
   /// [client]'s own token handling.
+  ///
+  /// A content-URI source whose provider states no usable size is measured
+  /// and goes to the chunked engine whatever its size (see
+  /// [needsChunkedUpload]).
+  ///
+  /// Both engines upload in chunk mode, which does not create missing
+  /// folders. The chunked engine creates its parent itself; the single POST
+  /// runs in the plugin's service, so a single-POST upload whose parent
+  /// folder is missing when it runs fails with 500. Callers that upload into
+  /// a folder they are not sure of create it first
+  /// ([FileBrowserClient.ensureDirectories]): a folder upload creates its
+  /// tree or fails the batch; "Upload files" tries once and goes on.
   Future<String> upload({
     required FileBrowserClient client,
     required String remotePath,
-    required String localFilePath,
+    required UploadSource source,
     required String token,
     bool override = false,
   }) async {
-    final size = await File(localFilePath).length();
-    if (size > defaultUploadChunkSize) {
+    final size = await _sizeOf(source);
+    if (needsChunkedUpload(size)) {
       return _uploadChunked(
         client: client,
         remotePath: remotePath,
-        localFilePath: localFilePath,
+        reader: _readerFor(source),
         override: override,
       );
     }
-    // UploadTask locates the source file via baseDirectory + directory +
-    // filename, so split the absolute path the file picker gave us.
-    final (baseDirectory, directory, filename) =
-        await Task.split(filePath: localFilePath);
-    final task = UploadTask(
+    final task = await _singlePostTask(
+      source,
       url: client.uploadUri(remotePath, override: override).toString(),
-      filename: filename,
-      directory: directory,
-      baseDirectory: baseDirectory,
-      httpRequestMethod: 'POST',
-      post: 'binary', // raw bytes in the body, as File Browser expects
-      headers: {'Authorization': 'Bearer $token'},
-      group: _group,
-      updates: Updates.statusAndProgress,
-      retries: 3,
+      token: token,
+      bytes: size.bytes,
     );
     await FileDownloader().enqueue(task);
     return task.taskId;
   }
 
+  /// The size to route on. The provider's stated size is trusted only when
+  /// it is positive; otherwise the file is measured through [LocalTree].
+  Future<UploadSize> _sizeOf(UploadSource source) async => switch (source) {
+        PathUploadSource(:final path) =>
+          (bytes: await File(path).length(), pluginKnowsSize: true),
+        UriUploadSource(:final size?) when size > 0 =>
+          (bytes: size, pluginKnowsSize: true),
+        UriUploadSource(:final uri) =>
+          (bytes: await _localTree.size(uri), pluginKnowsSize: false),
+      };
+
+  ChunkReader _readerFor(UploadSource source) => switch (source) {
+        PathUploadSource(:final path) => FileChunkReader(path),
+        UriUploadSource(:final uri) => UriChunkReader(_localTree, uri),
+      };
+
+  /// The single-POST task for [source] of [bytes] bytes. Both arms send the
+  /// raw bytes as the body (binary, not multipart), as File Browser expects,
+  /// as one chunk in chunk mode ([singlePostHeaders]).
+  Future<UploadTask> _singlePostTask(
+    UploadSource source, {
+    required String url,
+    required String token,
+    required int bytes,
+  }) async {
+    switch (source) {
+      case PathUploadSource(:final path):
+        // UploadTask locates the source file via baseDirectory + directory +
+        // filename, so split the absolute path the file picker gave us.
+        final (baseDirectory, directory, filename) =
+            await Task.split(filePath: path);
+        return UploadTask(
+          url: url,
+          filename: filename,
+          directory: directory,
+          baseDirectory: baseDirectory,
+          httpRequestMethod: 'POST',
+          post: 'binary',
+          headers: singlePostHeaders(token: token, bytes: bytes),
+          group: _group,
+          updates: Updates.statusAndProgress,
+          retries: 3,
+        );
+      case UriUploadSource(:final uri, :final name):
+        return UriUploadTask(
+          fileUri: uri,
+          filename: name,
+          url: url,
+          httpRequestMethod: 'POST',
+          post: 'binary',
+          headers: singlePostHeaders(
+              token: token, bytes: bytes, contentDispositionName: name),
+          group: _group,
+          updates: Updates.statusAndProgress,
+          retries: 3,
+        );
+    }
+  }
+
   String _uploadChunked({
     required FileBrowserClient client,
     required String remotePath,
-    required String localFilePath,
+    required ChunkReader reader,
     required bool override,
   }) {
     final id = 'chunked-${_chunkedSeq++}-${DateTime.now().microsecondsSinceEpoch}';
     final task = ChunkedUploadTask(
       client: client,
       remotePath: remotePath,
-      localFilePath: localFilePath,
+      reader: reader,
       id: id,
       override: override,
     );
@@ -330,10 +469,19 @@ class TransferService {
   /// reused — mutable header map — so its notification and identity are
   /// preserved); a chunked upload restarts from offset 0 and authenticates
   /// through its client, so [token] is not needed there.
+  ///
+  /// A single-POST upload also gets its declared total measured again
+  /// ([refreshUploadHeaders]): the file may have changed since it was first
+  /// enqueued, and a stale total makes the server place nothing. When the
+  /// source can no longer be measured, nothing is enqueued and this throws.
   Future<String> retry(TransferRecord record, {required String token}) async {
     switch (record) {
       case TaskTransferRecord(:final task):
-        task.headers['Authorization'] = 'Bearer $token';
+        if (task is UploadTask) {
+          await refreshUploadHeaders(task, token: token);
+        } else {
+          task.headers['Authorization'] = 'Bearer $token';
+        }
         await FileDownloader().enqueue(task);
         return task.taskId;
       case ChunkedUploadRecord():
@@ -341,6 +489,33 @@ class TransferService {
         if (task != null) unawaited(task.start());
         return record.id;
     }
+  }
+
+  /// Rewrites [task]'s `Authorization` and chunk-mode headers for a Retry,
+  /// with the source measured now ([_measureUpload]). Throws, and changes
+  /// nothing, when the source cannot be measured. `Content-Disposition` is
+  /// not passed, so the stored one stays. [retry] calls this before it
+  /// enqueues; it is separate so tests can run it without the plugin.
+  @visibleForTesting
+  Future<void> refreshUploadHeaders(UploadTask task,
+      {required String token}) async {
+    final bytes = await _measureUpload(task);
+    task.headers.addAll(singlePostHeaders(token: token, bytes: bytes));
+  }
+
+  /// The current byte length of an upload task's source. [UriUploadTask] is
+  /// tested FIRST: it extends [UploadTask], and `filePath()` on a content-URI
+  /// task throws, so it is measured through [LocalTree]. A plain
+  /// [UploadTask] is measured from its file.
+  Future<int> _measureUpload(UploadTask task) async {
+    if (task is UriUploadTask) {
+      final uri = task.fileUri;
+      if (uri == null) {
+        throw const LocalTreeException('retry: the upload has no file URI');
+      }
+      return _localTree.size(uri);
+    }
+    return File(await task.filePath()).length();
   }
 
   /// Drop finished (complete/failed/canceled) records from the in-memory list,
@@ -366,7 +541,8 @@ class TransferService {
   /// task in both groups, deletes the persisted task-record database (whose
   /// records carry `Authorization: Bearer` headers), clears the in-memory
   /// view, and purges the open-with cache. After this no token or downloaded
-  /// byte from the old session remains on disk.
+  /// byte from the old session remains on disk. Folder grants are released
+  /// last, once no upload that could still read through one is left.
   Future<void> purgeAll() async {
     for (final task in _chunkedTasks.values) {
       task.cancel();
@@ -379,6 +555,19 @@ class TransferService {
     _records.clear();
     _emit();
     await _purgeOpenCache();
+    await _releaseFolderGrants(before: DateTime.now());
+  }
+
+  /// Drops persisted folder grants taken [before] a time. Called only where
+  /// no upload can need one: a cold start with an empty upload queue ([init])
+  /// and sign-out ([purgeAll]).
+  Future<void> _releaseFolderGrants({required DateTime before}) async {
+    try {
+      await _localTree.releaseGrants(before: before);
+    } on LocalTreeException {
+      // Best-effort cleanup; an unreleased grant only counts toward the
+      // per-app cap, which Android enforces by dropping the oldest.
+    }
   }
 
   /// Delete the open-with cache sub-directory and everything in it.

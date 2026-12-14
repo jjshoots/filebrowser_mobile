@@ -104,10 +104,10 @@ passed as query parameters (not URL segments), and every path-scoped call carrie
 | Checksum     | `GET /api/resources?path=<p>&source=<S>&checksum=<algo>`                  |
 | Download     | `GET /api/resources/download?source=<S>&file=<p>` (repeat `file=` + `algo=zip` to bundle) |
 | Preview      | `GET /api/resources/preview?source=<S>&path=<p>&size=<small\|large\|original>` |
-| Upload       | `POST /api/resources?path=<p>&source=<S>&override=…`, raw bytes as the body |
-| Chunked upload | same POST with `X-File-Chunk-Offset` / `X-File-Total-Size` headers per chunk; server finalizes on the last chunk |
+| Upload       | `POST /api/resources?path=<p>&source=<S>&override=…`, raw bytes as the body. The app always sends it as one chunk (`X-File-Chunk-Offset: 0`, `X-File-Total-Size: <bytes>`): the server then writes to a temp file and places it only when complete, so a cut upload leaves no partial file and never destroys the file it overwrites (a plain POST writes straight to the target) |
+| Chunked upload | same POST with `X-File-Chunk-Offset` / `X-File-Total-Size` headers per chunk; server finalizes on the last chunk. Chunk mode does not create missing parent folders. A large upload creates its own parent folder; a folder upload creates its whole tree first; "Upload files" creates the folder only when its listing reports it missing, best-effort |
 | Pause upload | `POST /api/resources/pause?path=<p>&source=<S>` (preserves the server-side partial for resume) |
-| New folder   | `POST /api/resources?path=<p>&source=<S>&isDir=true`                      |
+| New folder   | `POST /api/resources?path=<p>&source=<S>&isDir=true` (409 if the path exists) |
 | Delete       | `DELETE /api/resources?path=<p>&source=<S>`                               |
 | Move / copy  | `PATCH /api/resources`, JSON `{action, items:[{fromSource,fromPath,toSource,toPath}], overwrite, rename}` |
 | Search       | `GET /api/tools/search?query=<q>&sources=<S>&scope=<base/>` → JSON array  |
@@ -142,9 +142,12 @@ lib/
       auth_controller.dart       # biometric gate + direct login + JWT lifecycle
     data/
       preferences_store.dart     # typed non-secret UI prefs (sort order, source)
+      local_tree.dart            # SAF folder pick + walk + ranged reads (channel)
     transfers/
       transfer_record.dart       # transfer model + progress state
       transfer_service.dart      # background_downloader wrapper + updates
+      upload_source.dart         # upload from a file path or a content URI
+      chunked_upload_task.dart   # resumable chunked uploads (ChunkReader)
     ui/
       login_screen.dart          # first-run setup, biometric lock, SourceSelectScreen
       browser_screen.dart        # directory browser
@@ -178,9 +181,9 @@ lib/
 | `video_player` + `chewie` | In-app video playback                                 |
 | `flutter_secure_storage`  | Keystore-backed credential storage                    |
 | `local_auth`              | Biometric / device-credential unlock                  |
-| `background_downloader`   | Foreground-service uploads/downloads + notifications   |
+| `background_downloader`   | Foreground-service uploads/downloads + notifications; folder picker (tree URI) |
 | `provider`                | State management / DI                                 |
-| `file_picker`             | File picking + SAF directory targets                  |
+| `file_picker`             | File picking + download save-location picker          |
 | `open_filex`              | Open-with hand-off to native apps                     |
 | `share_plus`              | System share sheet: share-link URLs + sending file copies |
 | `shared_preferences`      | Typed non-secret UI preferences (sort order, source)  |
@@ -269,6 +272,13 @@ when flutter isn't already resolvable):
   file, so the automatic retry restarts from the beginning — only the graceful
   in-app pause preserves the server-side partial for resume (v1.4.0 has no
   endpoint to query the server's offset).
+- **Upload folder** reads the picked folder through SAF (the app's
+  `LocalTreeChannel`, Kotlin), not `dart:io`, so no storage permission is
+  needed. The folder grant is persisted, so background uploads survive the
+  app being closed; grants are released at the next cold start with an empty
+  upload queue, and at sign-out. Hidden entries (name starts with `.`, e.g.
+  trashed photos) are skipped. This native code is not unit-tested; check it
+  on a device.
 - **Downloads / save location** rely on Android SAF and scoped storage; the
   exact destination depends on the folder you grant, and behaviour varies by
   Android version.

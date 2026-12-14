@@ -406,8 +406,7 @@ class FileBrowserClient {
       options: Options(
         headers: {
           ...?_bearer(),
-          'X-File-Chunk-Offset': '$offset',
-          'X-File-Total-Size': '$totalSize',
+          ...chunkModeHeaders(offset: offset, totalSize: totalSize),
           Headers.contentLengthHeader: bytes.length,
           Headers.contentTypeHeader: 'application/octet-stream',
         },
@@ -416,6 +415,20 @@ class FileBrowserClient {
       cancelToken: cancelToken,
     );
   }
+
+  /// The two headers that switch an upload POST into chunk mode: the server
+  /// then writes the body to a temp file beside the target and moves it onto
+  /// the target only when `offset + body length` reaches [totalSize]. The one
+  /// spelling of the server's protocol: a misspelt header would silently fall
+  /// back to a plain POST, which writes straight to the target. Used by
+  /// [uploadChunk] and by the single-POST engine (one chunk of the whole
+  /// file, so a cut upload never leaves a partial file).
+  static Map<String, String> chunkModeHeaders(
+          {required int offset, required int totalSize}) =>
+      {
+        'X-File-Chunk-Offset': '$offset',
+        'X-File-Total-Size': '$totalSize',
+      };
 
   /// Signals a graceful pause for the chunked upload at [path]
   /// (`POST /api/resources/pause`). The server truncates the in-flight chunk
@@ -441,6 +454,54 @@ class FileBrowserClient {
       _scopedUri('resources', {'path': path, 'isDir': 'true'}),
       options: _authOptions(),
     );
+  }
+
+  /// Makes sure the directory [dir] exists; see [ensureDirectories].
+  Future<void> ensureDirectory(String dir) => ensureDirectories([dir]);
+
+  /// Makes sure every folder in [dirs] exists, creating missing ones.
+  ///
+  /// A chunk-mode upload (every upload this app sends) into a missing folder
+  /// fails on the server (500, "could not open temp file"); only a plain POST
+  /// creates parents. So uploaders create the parent folders first.
+  ///
+  /// Every folder is expanded to its ancestors below `/`; each distinct one
+  /// is created once, shallowest first, so a whole folder tree costs one
+  /// request per distinct folder, not one per file. The server answers 409
+  /// when the path already exists (verified against v1.4.0-stable), which
+  /// counts as success — also when another upload created it a moment
+  /// earlier. Any other error propagates as [DioException] and stops. (v1.4.0
+  /// also creates missing parents for one nested path, but that is not
+  /// documented, so each level is requested.) `/` and empty paths need no
+  /// request; a `..` segment is rejected.
+  Future<void> ensureDirectories(Iterable<String> dirs) async {
+    final all = <String>{};
+    for (final dir in dirs) {
+      final segments =
+          dir.split('/').where((s) => s.isNotEmpty && s != '.').toList();
+      if (segments.contains('..')) {
+        throw ArgumentError.value(dir, 'dirs', 'must not contain ".."');
+      }
+      for (var depth = 1; depth <= segments.length; depth++) {
+        all.add('/${segments.take(depth).join('/')}');
+      }
+    }
+    // Shallowest first; folders of one depth keep their first-seen order
+    // (List.sort is not stable, so the order is a tie-break).
+    final ordered = all.toList();
+    final seen = {for (final (i, path) in ordered.indexed) path: i};
+    int depth(String path) => '/'.allMatches(path).length;
+    ordered.sort((a, b) {
+      final byDepth = depth(a) - depth(b);
+      return byDepth != 0 ? byDepth : seen[a]! - seen[b]!;
+    });
+    for (final path in ordered) {
+      try {
+        await makeDirectory(path);
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 409) rethrow;
+      }
+    }
   }
 
   Future<void> delete(String path) async {

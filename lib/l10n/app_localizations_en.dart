@@ -314,6 +314,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cannot upload: session expired. Sign in again.';
 
   @override
+  String transfersRetryFailed(String error) {
+    return 'Could not retry: $error';
+  }
+
+  @override
   String get errorSessionExpiredRetry =>
       'Cannot retry: session expired. Sign in again.';
 
@@ -334,6 +339,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String browserUploadingCountFrom(int count, String name) {
     return 'Uploading $count file(s) from \"$name\"…';
+  }
+
+  @override
+  String browserFolderUploadUnreadable(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files could not be read',
+      one: '1 file could not be read',
+    );
+    return '$_temp0';
   }
 
   @override

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,8 +11,9 @@ import 'package:dio/dio.dart';
 class MockAdapter implements HttpClientAdapter {
   MockAdapter(this.handler);
 
-  /// Maps a request to a canned response.
-  final ResponseBody Function(RequestOptions options) handler;
+  /// Maps a request to a canned response. It may be async, so a test can hold
+  /// a request open until it decides to answer.
+  final FutureOr<ResponseBody> Function(RequestOptions options) handler;
 
   /// Every request the client issued, in order.
   final List<RequestOptions> requests = [];
@@ -34,7 +36,7 @@ class MockAdapter implements HttpClientAdapter {
       }
     }
     bodies.add(Uint8List.fromList(chunks));
-    return handler(options);
+    return await handler(options);
   }
 
   @override

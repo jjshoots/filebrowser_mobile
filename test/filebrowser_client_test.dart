@@ -212,6 +212,73 @@ void main() {
       expect(await client.resourceExists('/missing'), isFalse);
     });
 
+    group('ensureDirectory', () {
+      List<String?> made(MockAdapter adapter) => [
+            for (final r in adapter.requests)
+              if (r.uri.queryParameters['isDir'] == 'true')
+                r.uri.queryParameters['path'],
+          ];
+
+      test('creates every ancestor, shallowest first', () async {
+        final (client, adapter) = makeClient((_) => MockAdapter.text(''));
+        await client.ensureDirectory('/a/b c/d');
+        expect(made(adapter), ['/a', '/a/b c', '/a/b c/d']);
+        expect(adapter.requests.every((r) => r.method == 'POST'), isTrue);
+      });
+
+      test('an "already exists" answer (409) is success', () async {
+        final (client, adapter) = makeClient((r) =>
+            r.uri.queryParameters['path'] == '/a'
+                ? MockAdapter.text('', status: 409)
+                : MockAdapter.text(''));
+        await client.ensureDirectory('/a/b');
+        expect(made(adapter), ['/a', '/a/b']);
+      });
+
+      test('any other error propagates and stops', () async {
+        final (client, adapter) =
+            makeClient((_) => MockAdapter.text('', status: 403));
+        await expectLater(
+            client.ensureDirectory('/a/b'), throwsA(isA<DioException>()));
+        expect(made(adapter), ['/a']);
+      });
+
+      test('ensureDirectories requests shared ancestors once, shallowest '
+          'first', () async {
+        final (client, adapter) = makeClient((_) => MockAdapter.text(''));
+        await client.ensureDirectories(
+            ['/up/A/x', '/up/A', '/up/B/y/z', '/up/A/x', '/']);
+        expect(made(adapter), [
+          '/up',
+          '/up/A',
+          '/up/B',
+          '/up/A/x',
+          '/up/B/y',
+          '/up/B/y/z',
+        ]);
+      });
+
+      test('ensureDirectories: 409 is success, another error stops', () async {
+        final (client, adapter) = makeClient((r) => switch (
+                r.uri.queryParameters['path']) {
+              '/up' => MockAdapter.text('', status: 409),
+              '/up/B' => MockAdapter.text('', status: 500),
+              _ => MockAdapter.text(''),
+            });
+        await expectLater(client.ensureDirectories(['/up/A/x', '/up/B/y']),
+            throwsA(isA<DioException>()));
+        // /up (409, fine), /up/A, then /up/B fails: nothing deeper is asked.
+        expect(made(adapter), ['/up', '/up/A', '/up/B']);
+      });
+
+      test('the root needs no request', () async {
+        final (client, adapter) = makeClient((_) => MockAdapter.text(''));
+        await client.ensureDirectory('/');
+        await client.ensureDirectory('');
+        expect(adapter.requests, isEmpty);
+      });
+    });
+
     test('makeDirectory POSTs isDir=true with source + path', () async {
       final (client, adapter) = makeClient((_) => MockAdapter.text(''));
       await client.makeDirectory('/new folder');
@@ -366,6 +433,13 @@ void main() {
       expect(req.headers['X-File-Total-Size'], '24');
       expect(req.headers['Authorization'], 'Bearer $liveToken');
       expect(adapter.bodies.last, bytes);
+    });
+
+    test('chunkModeHeaders spells the two chunk-mode headers', () {
+      expect(FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 7), {
+        'X-File-Chunk-Offset': '0',
+        'X-File-Total-Size': '7',
+      });
     });
 
     test('pauseUpload posts to /api/resources/pause with path + source',

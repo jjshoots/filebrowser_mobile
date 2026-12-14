@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -12,9 +12,11 @@ import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../api/models.dart';
 import '../auth/auth_controller.dart';
+import '../data/local_tree.dart';
 import '../data/preferences_store.dart';
 import '../transfers/transfer_record.dart';
 import '../transfers/transfer_service.dart';
+import '../transfers/upload_source.dart';
 import 'batch_ops.dart';
 import 'breadcrumbs.dart';
 import 'destination_picker.dart';
@@ -29,6 +31,21 @@ import 'text_viewer_screen.dart';
 import 'transfers_screen.dart';
 import 'upload_conflict.dart';
 import 'video_player_screen.dart';
+
+/// The snackbar text after a folder upload of [enqueued] files into [folder],
+/// with [failed] files that could not be read. PURE, so the three cases are
+/// unit-tested. (0, 0) cannot occur: an empty folder is reported earlier.
+String folderUploadMessage(
+    AppLocalizations loc, String folder, int enqueued, int failed) {
+  if (enqueued == 0) {
+    return loc.browserFolderUploadFailed(
+        loc.browserFolderUploadUnreadable(failed));
+  }
+  return [
+    loc.browserUploadingCountFrom(enqueued, folder),
+    if (failed > 0) loc.browserFolderUploadUnreadable(failed),
+  ].join(', ');
+}
 
 /// Gallery-style browser: a unified grid where folders are tiles and
 /// images/videos show thumbnails. Tapping media opens an in-app viewer/player;
@@ -113,6 +130,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   FileBrowserClient get _client => context.read<AuthController>().client!;
   TransferService get _transfers => context.read<TransferService>();
+  LocalTree get _localTree => context.read<LocalTree>();
 
   /// Per-item flows (download / open-with / share / rename / delete), shared
   /// with the viewer screens. Resolved on demand so it always reflects the
@@ -547,97 +565,165 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _upload() async {
+    // The folder the user was in when they asked, not after the picker.
+    final destDir = _path;
     final result = await FilePicker.pickFiles(allowMultiple: true);
     if (result == null || !mounted) return;
     final pending = [
       for (final f in result.files)
         if (f.path != null) (localPath: f.path!, name: f.name),
     ];
-    await _uploadFilesToDir(pending, _path);
+    await _uploadFilesToDir(pending, destDir);
   }
 
   /// Recursively uploads a picked folder, recreating its subtree under the
-  /// current directory. The server auto-creates parent dirs on upload, so we
-  /// just send each file to its full relative path. The whole folder is one
+  /// current directory. Every upload is sent in chunk mode, which does not
+  /// create missing folders, so the whole subtree is created first (one
+  /// request per distinct folder) and then each file is sent to its full
+  /// relative path. The whole folder is one
   /// conflict unit: if a folder of the same name already exists the user is
   /// prompted once (overwrite / skip / keep-both renames the top folder).
   ///
-  /// NOTE: on Android 13+ scoped storage, reading a SAF-picked directory via
-  /// dart:io may require all-files-access (MANAGE_EXTERNAL_STORAGE). If listing
-  /// fails with a permission error on a real device, we'll need permission_handler
-  /// or a SAF/content-URI directory walk. Verified path works for app-readable dirs.
+  /// The folder is read through the Storage Access Framework ([LocalTree]):
+  /// the picker's tree URI carries a read grant (persisted, so background
+  /// uploads survive the activity), and every file is listed and uploaded by
+  /// its content URI. No storage permission is needed. A `dart:io` walk of
+  /// the same folder sees no media files the app did not create under scoped
+  /// storage, which made a folder of photos look empty.
+  ///
+  /// A failed pick, listing or enqueue fails the whole folder. A file that
+  /// cannot be read (its size cannot be measured) is counted and skipped, so
+  /// one bad file does not leave the rest of the folder un-enqueued.
+  ///
+  /// The destination and the services are captured before the first await:
+  /// the user may navigate while the picker, the walk or the session refresh
+  /// runs, and the files must go where the user was (and was asked about).
   Future<void> _uploadFolder() async {
     final messenger = ScaffoldMessenger.of(context);
     final loc = _loc;
-    final dirPath = await FilePicker.getDirectoryPath();
-    if (dirPath == null || !mounted) return;
-    final folderName = p.basename(dirPath);
-
-    // Resolve a clash on the destination folder name before walking it. Use a
-    // fresh listing (not the possibly-stale on-screen snapshot) so the
-    // overwrite/keep-both decision reflects the server's current contents.
-    final existing = <String>{};
+    final destDir = _path;
+    final client = _client;
+    final transfers = _transfers;
+    final localTree = _localTree;
+    final ({int enqueued, int failed}) counts;
+    var effectiveFolder = '';
     try {
-      final listing = await _client.listDirectory(_path);
-      existing.addAll(listing.items.map((e) => e.name));
-    } catch (_) {/* best-effort: unknown names fall through to override=false */}
-    if (!mounted) return;
-    var effectiveFolder = folderName;
-    var override = false;
-    if (existing.contains(folderName)) {
-      final decision = await _promptUploadConflict(folderName);
-      if (decision == null || !mounted) return;
-      switch (decision.choice) {
-        case ConflictChoice.skip:
-          return;
-        case ConflictChoice.overwrite:
-          override = true;
-        case ConflictChoice.keepBoth:
-          effectiveFolder = dedupedUploadName(existing, folderName);
-      }
-    }
+      final root = await localTree.pick();
+      if (root == null || !mounted) return;
+      final folderName = root.name;
 
-    final token = await _freshToken();
-    if (token == null) {
-      showErrorSnackBar(messenger, loc.errorSessionExpiredUpload);
-      return;
-    }
-    var count = 0;
-    try {
-      await for (final entity
-          in Directory(dirPath).list(recursive: true, followLinks: false)) {
-        if (entity is! File) continue;
-        final rel = p.relative(entity.path, from: dirPath);
-        final remote = p.posix.join(
-            _path == '/' ? '' : _path, effectiveFolder, p.split(rel).join('/'));
-        final target = remote.startsWith('/') ? remote : '/$remote';
-        await _transfers.upload(
-          client: _client,
-          remotePath: target,
-          localFilePath: entity.path,
-          token: token,
-          override: override,
-        );
-        count++;
+      // Resolve a clash on the destination folder name before walking it. Use
+      // a fresh listing (not the possibly-stale on-screen snapshot) so the
+      // overwrite/keep-both decision reflects the server's current contents.
+      final existing = <String>{};
+      try {
+        final listing = await client.listDirectory(destDir);
+        existing.addAll(listing.items.map((e) => e.name));
+      } catch (_) {/* best-effort: unknown names fall through to override=false */}
+      if (!mounted) return;
+      effectiveFolder = folderName;
+      var override = false;
+      if (existing.contains(folderName)) {
+        final decision = await _promptUploadConflict(folderName);
+        if (decision == null || !mounted) return;
+        switch (decision.choice) {
+          case ConflictChoice.skip:
+            return;
+          case ConflictChoice.overwrite:
+            override = true;
+          case ConflictChoice.keepBoth:
+            effectiveFolder = dedupedUploadName(existing, folderName);
+        }
       }
+
+      final files = await localTree.list(root.uri);
+      if (!mounted) return;
+      if (files.isEmpty) {
+        messenger.showSnackBar(
+            SnackBar(content: Text(loc.browserNoFilesFoundIn(folderName))));
+        return;
+      }
+
+      final token = await _freshToken();
+      if (token == null) {
+        showErrorSnackBar(messenger, loc.errorSessionExpiredUpload);
+        return;
+      }
+      counts = await _enqueueTree(
+        client: client,
+        transfers: transfers,
+        files: files,
+        destDir: destDir,
+        folder: effectiveFolder,
+        override: override,
+        token: token,
+      );
     } catch (e) {
       showErrorSnackBar(messenger, loc.browserFolderUploadFailed('$e'));
       return;
     }
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(
-      content: Text(count == 0
-          ? loc.browserNoFilesFoundIn(folderName)
-          : loc.browserUploadingCountFrom(count, effectiveFolder)),
-    ));
+    final message = folderUploadMessage(
+        loc, effectiveFolder, counts.enqueued, counts.failed);
+    if (counts.enqueued == 0) {
+      showErrorSnackBar(messenger, message);
+    } else {
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// Enqueues every file of a picked folder under [folder] in [destDir]. A
+  /// file whose size cannot be measured ([LocalTreeException]) is counted in
+  /// `failed` and skipped; any other error (e.g. the plugin's enqueue)
+  /// propagates and fails the whole folder. Reads no screen state: everything
+  /// comes in as arguments, captured before the caller's first await.
+  Future<({int enqueued, int failed})> _enqueueTree({
+    required FileBrowserClient client,
+    required TransferService transfers,
+    required List<LocalTreeFile> files,
+    required String destDir,
+    required String folder,
+    required bool override,
+    required String token,
+  }) async {
+    // relativePath is `/`-separated with no leading `/` or `..`, so the
+    // multi-segment name joins safely under the destination folder.
+    final targets = [
+      for (final f in files) _childPath(destDir, '$folder/${f.relativePath}'),
+    ];
+    // A single POST into a missing folder fails (500), so the whole tree is
+    // created once, before anything is enqueued; a failure fails the folder.
+    await client.ensureDirectories(targets.map(p.posix.dirname));
+    var enqueued = 0, failed = 0;
+    for (final (i, f) in files.indexed) {
+      try {
+        await transfers.upload(
+          client: client,
+          remotePath: targets[i],
+          source: UriUploadSource(
+            uri: f.uri,
+            name: p.posix.basename(f.relativePath),
+            size: f.size,
+          ),
+          token: token,
+          override: override,
+        );
+        enqueued++;
+      } on LocalTreeException {
+        failed++;
+      }
+    }
+    return (enqueued: enqueued, failed: failed);
   }
 
   /// Refreshes the session ([AuthController.ensureFreshSession]) so a long
   /// transfer carries a current token, then returns it (or null if the session
   /// is gone). Call immediately before enqueuing.
   Future<String?> _freshToken() async {
-    await context.read<AuthController>().ensureFreshSession();
-    return _client.token;
+    // Read before the await: no context lookup after it.
+    final auth = context.read<AuthController>();
+    await auth.ensureFreshSession();
+    return auth.client!.token;
   }
 
   /// Enqueues [files] into [destDir], resolving per-file name clashes against
@@ -646,21 +732,33 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// the batch); the concrete action + final name come from the pure
   /// [resolveUploadConflict]. Keep-both names also dedupe against each other
   /// within the same batch (the reserved-name [taken] set). Uploads pass
-  /// `override=true` only for an explicit overwrite.
+  /// `override=true` only for an explicit overwrite. [destDir] normally
+  /// exists; when its listing answers 404 (removed on the server while the
+  /// user was looking at it) it is created once, best-effort, before the
+  /// enqueue.
   Future<void> _uploadFilesToDir(
       List<({String localPath, String name})> files, String destDir) async {
     if (files.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     final loc = _loc;
+    // Captured before the first await (see [_uploadFolder]).
+    final client = _client;
+    final transfers = _transfers;
 
     // Snapshot the destination's current names so conflicts can be detected and
     // keep-both variants generated purely. A listing failure degrades to "no
     // known names" — uploads then go out with override=false, so the server
     // (which 409s on an un-overridden clash) still protects existing files.
     final taken = <String>{};
+    var missing = false;
     try {
-      final listing = await _client.listDirectory(destDir);
+      final listing = await client.listDirectory(destDir);
       taken.addAll(listing.items.map((e) => e.name));
+    } on DioException catch (e) {
+      // 404: the folder was removed on the server while the user was looking
+      // at it; a chunk-mode upload into it would fail (500), so it is created
+      // below. Any other failure (e.g. offline) says nothing about it.
+      missing = e.response?.statusCode == 404;
     } catch (_) {/* best-effort */}
     if (!mounted) return;
 
@@ -668,6 +766,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (token == null) {
       showErrorSnackBar(messenger, loc.errorSessionExpiredUpload);
       return;
+    }
+    if (missing) {
+      // One try, best-effort like the listing: it must never block the
+      // enqueue (an upload started offline is queued by the plugin and sent
+      // when the network returns).
+      try {
+        await client.ensureDirectory(destDir);
+      } catch (_) {/* best-effort */}
+      if (!mounted) return;
     }
 
     ConflictChoice? bulk;
@@ -696,10 +803,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // (and dedupes) against it too.
       taken.add(plan.name);
       final target = _childPath(destDir, plan.name);
-      await _transfers.upload(
-        client: _client,
+      await transfers.upload(
+        client: client,
         remotePath: target,
-        localFilePath: f.localPath,
+        source: PathUploadSource(f.localPath),
         token: token,
         override: plan.action == UploadAction.overwrite,
       );
