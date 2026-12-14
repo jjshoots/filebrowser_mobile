@@ -1,4 +1,4 @@
-# Filebrowser Quantum — Android client (Flutter)
+# Filebrowser Quantum Android app — Flutter client for your self-hosted file server
 
 [![CI](https://github.com/jjshoots/filebrowser_mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/jjshoots/filebrowser_mobile/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/jjshoots/filebrowser_mobile)](https://github.com/jjshoots/filebrowser_mobile/releases/latest)
