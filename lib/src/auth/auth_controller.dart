@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../api/filebrowser_client.dart';
+import '../api/health.dart';
 import '../api/models.dart';
 import '../data/preferences_store.dart';
 import 'secure_store.dart';
@@ -63,6 +64,28 @@ class AuthController extends ChangeNotifier {
 
   FbUser? _user;
   FbUser? get user => _user;
+
+  HealthConnection? _temporaryHealth;
+
+  Future<HealthConnection?> healthConnection() async {
+    final active = client;
+    final account = user;
+    if (active == null || account == null) return null;
+    if (!hasSavedLogin) return _temporaryHealth;
+    final saved = await _store.readHealth(active.baseUrl, account.username);
+    return identical(active, client) ? saved : null;
+  }
+
+  Future<void> setHealthConnection(HealthConnection? connection) async {
+    final active = client;
+    final account = user;
+    if (active == null || account == null) return;
+    if (hasSavedLogin) {
+      await _store.saveHealth(active.baseUrl, account.username, connection);
+    } else {
+      _temporaryHealth = connection;
+    }
+  }
 
   List<String> _availableSources = const [];
 
@@ -241,6 +264,7 @@ class AuthController extends ChangeNotifier {
   }
 
   void _detachClient() {
+    _temporaryHealth = null;
     _client?.onTokenChanged = null;
     _client?.onSessionExpired = null;
     _client = null;

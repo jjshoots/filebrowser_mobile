@@ -18,6 +18,8 @@ None. The app has no analytics, no crash reporting, no advertising, and no track
 - **Temporary sign-in**. If you leave **Remember me** unchecked, the app skips saving your login for future launches.
   Android can retain authorization headers in background transfer tasks while they run.
 - **Preferences**. The app stores your sort order, layout, and download folder. If you remember your account, it also saves your last drive.
+- **Optional NAS monitor**. For remembered accounts, Android secure storage holds the monitor address and read-only token.
+  For temporary sessions, the app keeps them in memory. **Disconnect** removes the connection. The app keeps health reports in memory only.
 - **File previews and cache**. The app caches thumbnails and temporary copies of files you open or share. Each session uses separate preview keys.
 
 **Lock** closes open viewers and keeps background transfers running.
@@ -31,6 +33,9 @@ Files you save to a separate folder or send to another app can remain there.
 
 The app connects to your Quantum server over HTTPS. Your server operator controls how the server handles your data.
 For video playback, the app opens a temporary stream on your device. The Android player receives the video without your server token.
+
+If you connect a monitor, **Health** requests host and physical drive readings over HTTPS using the separate monitor token.
+The app sends no FileBrowser credentials to the monitor. It stops polling when you leave the tab or put the app in the background.
 
 ## Permissions
 

@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../api/health.dart';
 
 /// Keeps remembered sign-in details and the unlock choice in secure storage.
 class SecureStore {
@@ -15,6 +19,28 @@ class SecureStore {
   static const _kPassword = 'fb_password';
   static const _kJwt = 'fb_jwt';
   static const _kAutomatic = 'fb_auto_sign_in';
+  static const _kHealth = 'nas_health';
+
+  Future<HealthConnection?> readHealth(String server, String user) async {
+    final raw = await _storage.read(key: _kHealth);
+    if (raw == null) return null;
+    final record = jsonDecode(raw) as Map<String, dynamic>;
+    if (record['server'] != server || record['user'] != user) return null;
+    return HealthConnection(record['url'] as String, record['token'] as String);
+  }
+
+  Future<void> saveHealth(
+      String server, String user, HealthConnection? connection) {
+    if (connection == null) return _storage.delete(key: _kHealth);
+    return _storage.write(
+        key: _kHealth,
+        value: jsonEncode({
+          'server': server,
+          'user': user,
+          'url': connection.baseUrl,
+          'token': connection.token,
+        }));
+  }
 
   // Accounts saved before this option existed still require device unlock.
   Future<bool> get automaticSignIn async =>

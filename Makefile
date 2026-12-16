@@ -5,7 +5,7 @@
 #   make get      pub get
 #   make analyze  static analysis
 #   make test     unit/widget tests (no server; excludes integration)
-#   make ci       get + analyze + test  (mirrors the PR `unit` gate)
+#   make ci       Check the app and the optional NAS monitor.
 #   make serve    boot the official quantum test server on :8080
 #   make e2e      serve + run the integration-tagged tests against it
 #   make clean    flutter clean + drop the test-server work dir
@@ -34,6 +34,7 @@ test: get
 	$(FLUTTER) test --no-pub --exclude-tags integration
 
 ci: get analyze test
+	python3 -B -m unittest discover -s tool/health
 
 # Foreground server (Ctrl-C to stop). Idempotent setup happens inside the script.
 serve:

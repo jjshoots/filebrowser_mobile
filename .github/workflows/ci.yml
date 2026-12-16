@@ -26,6 +26,8 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
+      - name: Test the optional NAS monitor
+        run: python3 -B -m unittest discover -s tool/health
       - run: flutter test --no-pub --exclude-tags integration --coverage
       - name: Summarize coverage
         run: |
