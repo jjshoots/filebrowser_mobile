@@ -27,6 +27,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ChannelLocalTree', () {
+    test('rejects an unsafe provider folder name before any upload', () async {
+      for (final name in ['..', '.', '/root', 'a/b', r'a\b', 'bad\nname']) {
+        _mockChannel((_) => name);
+        final tree = ChannelLocalTree(pickDirectory: () async => _tree);
+        await expectLater(tree.pick(), throwsA(isA<LocalTreeException>()));
+      }
+    });
     test('pick asks the channel for the display name of the picked tree',
         () async {
       final calls = _mockChannel((_) => 'Pics');

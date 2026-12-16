@@ -93,7 +93,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginValidationRequired => 'Required';
 
   @override
-  String get loginValidationHttpsOnly => 'Enter an HTTPS server address.';
+  String get loginValidationHttpsOnly =>
+      'Enter an HTTPS address without credentials, a query, or a fragment.';
 
   @override
   String get loginRemember => 'Remember me';
@@ -128,7 +129,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockUseDifferentServer => 'Use a different server';
 
   @override
-  String get sourceSelectTitle => 'Choose a source';
+  String get sourceSelectTitle => 'Choose a drive';
+
+  @override
+  String get switchDrive => 'Switch drive';
+
+  @override
+  String get noOtherDrives =>
+      'Your server lists no other drives for this account.';
 
   @override
   String lockWithUser(String username) {
@@ -137,6 +145,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get breadcrumbsRoot => 'Files';
+
+  @override
+  String get invalidFileName =>
+      'Enter a file or folder name without path separators or control characters.';
+
+  @override
+  String get skippedPaths =>
+      'Some items have invalid paths and can’t be shown.';
 
   @override
   String get myFiles => 'My files';

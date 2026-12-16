@@ -27,6 +27,12 @@ FbShare _share({
 
 void main() {
   group('publicShareUrl (the user-facing SPA link)', () {
+    test('rejects server credentials and encodes a hash as one segment', () {
+      expect(() => publicShareUrl('https://name:pass@host', 'x'),
+          throwsArgumentError);
+      expect(publicShareUrl('https://host', 'a/b#c'),
+          'https://host/public/share/a%2Fb%23c');
+    });
     test('builds <base>/public/share/<hash>', () {
       expect(publicShareUrl('https://demo.example.com', 'aB_9-x'),
           'https://demo.example.com/public/share/aB_9-x');

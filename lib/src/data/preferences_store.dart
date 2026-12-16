@@ -16,6 +16,12 @@ class PreferencesStore {
 
   final SharedPreferences _prefs;
 
+  String? get transferOwner => _prefs.getString('transfer_owner');
+
+  Future<void> setTransferOwner(String owner) async {
+    await _prefs.setString('transfer_owner', owner);
+  }
+
   bool get gridView => _prefs.getBool('pref_grid_view') ?? false;
 
   Future<void> setGridView(bool grid) async {

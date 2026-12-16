@@ -16,22 +16,28 @@ None. The app has no analytics, no crash reporting, no advertising, and no track
   Android handles the biometric or device credential prompt. The app never receives your biometric data.
   To enable automatic sign-in again, select **Stay signed in** and unlock the app.
 - **Temporary sign-in**. If you leave **Remember me** unchecked, the app skips saving your login for future launches.
-  Background transfers can retain authorization headers in local task records. Signing out clears these records.
-- **Preferences** (sort order, view settings) — stored locally.
-- **File previews and cache** — thumbnails and temporary files on your device.
+  Android can retain authorization headers in background transfer tasks while they run.
+- **Preferences**. The app stores your sort order, layout, and download folder. If you remember your account, it also saves your last drive.
+- **File previews and cache**. The app caches thumbnails and temporary copies of files you open or share. Each session uses separate preview keys.
+
+**Lock** closes open viewers and keeps background transfers running.
+**Sign out & forget** removes saved credentials, cancels queued transfers, clears the transfer list, and requests deletion of cached previews and temporary copies.
+If Android can't remove a file, a cached copy can remain in app storage.
 
 When you clear app data or uninstall the app, Android removes its private data.
 Files you save to a separate folder or send to another app can remain there.
 
 ## Network traffic
 
-The app communicates exclusively with the File Browser server you configure. There are no third-party servers, no telemetry endpoints, and no requests to the developer. The privacy of data on your server is governed by whoever operates that server — typically you.
+The app connects to your Quantum server over HTTPS. Your server operator controls how the server handles your data.
+For video playback, the app opens a temporary stream on your device. The Android player receives the video without your server token.
 
 ## Permissions
 
 - **Internet** — to reach your server.
 - **Biometrics** — optional app unlock.
 - **Notifications / foreground service** — progress for background uploads and downloads.
+- **Selected files and folders**. Android grants access to files you share and folders you select. Folder access can persist for background uploads and retries.
 
 ## Children
 
@@ -39,7 +45,7 @@ The app does not collect data from anyone, including children.
 
 ## Changes
 
-Changes to this policy will be published at this URL with an updated date.
+We publish changes on this page and update the policy date.
 
 ## Contact
 

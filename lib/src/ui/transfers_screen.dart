@@ -70,13 +70,14 @@ class _TransferTile extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     final loc = AppLocalizations.of(context);
     await auth.ensureFreshSession();
-    final token = auth.client?.token;
-    if (token == null) {
+    if (!context.mounted) return;
+    final client = auth.client;
+    if (client == null || client.token == null) {
       showErrorSnackBar(messenger, loc.errorSessionExpiredRetry);
       return;
     }
     try {
-      await transfers.retry(record, token: token);
+      await transfers.retry(record, client: client);
     } catch (e) {
       // E.g. the source of an upload can no longer be read: nothing was
       // re-enqueued, so the record stays failed; say why.

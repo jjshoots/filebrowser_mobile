@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
+import '../api/media_transport.dart';
 import '../api/models.dart';
 import 'error_display.dart';
 import 'file_details_sheet.dart';
@@ -48,6 +50,7 @@ class VideoPlayerScreen extends StatefulWidget {
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   VideoPlayerController? _video;
+  VideoStream? _stream;
   ChewieController? _chewie;
   String? _error;
 
@@ -59,9 +62,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   Future<void> _init() async {
     try {
+      final headers = widget.client?.authHeaders ?? widget.headers;
+      if (Platform.isAndroid) {
+        final stream = await VideoStream.open(widget.url, headers);
+        if (!mounted) {
+          await stream.close();
+          return;
+        }
+        _stream = stream;
+      }
       final video = VideoPlayerController.networkUrl(
-        widget.url,
-        httpHeaders: widget.client?.authHeaders ?? widget.headers,
+        _stream?.url ?? widget.url,
+        httpHeaders: _stream == null ? headers : const {},
       );
       _video = video;
       await video.initialize();
@@ -75,11 +87,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           allowFullScreen: true,
         );
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       unawaited(_video?.dispose());
       _video = null;
-      setState(() => _error = e.toString());
+      unawaited(_stream?.close());
+      _stream = null;
+      setState(() => _error = 'Check your connection and download permission.');
     }
   }
 
@@ -87,6 +101,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   void dispose() {
     _chewie?.dispose();
     _video?.dispose();
+    unawaited(_stream?.close());
     super.dispose();
   }
 

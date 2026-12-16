@@ -86,6 +86,14 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - name: Build ARM64 candidate without release credentials
         run: flutter build apk --no-pub --release --target-platform android-arm64 --split-debug-info=build/symbols
+      - name: Check Android storage permissions
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          permissions=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$apk")
+          if grep -Eq 'android\.permission\.(READ_MEDIA_|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)' <<< "$permissions"; then
+            echo "The APK requests broad storage access. Use the Android file picker." >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref == 'refs/heads/main'
         with:

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
@@ -34,8 +33,12 @@ class _FakeAuth extends AuthController {
 
 /// Records uploads in [log] instead of enqueuing them (no plugin in tests).
 class _RecordingTransfers extends TransferService {
-  _RecordingTransfers(this.log);
+  _RecordingTransfers(this.log, {this.endAfterFirst = false});
   final List<String> log;
+  final bool endAfterFirst;
+
+  @override
+  int get generation => endAfterFirst && log.isNotEmpty ? 1 : 0;
 
   @override
   Future<String> upload({
@@ -74,11 +77,6 @@ const _pickerChannel = MethodChannel('miguelruivo.flutter.plugins.filepicker');
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
-  });
-
   /// Pumps the browser, opens /sub, picks two files through "Upload files",
   /// and returns the log of folder requests and uploads. [listSub] answers
   /// the listing of /sub when "Upload files" runs (it may throw, like a dead
@@ -87,6 +85,7 @@ void main() {
     WidgetTester tester, {
     ResponseBody Function(RequestOptions)? listSub,
     ResponseBody Function(RequestOptions)? mkdir,
+    bool endAfterFirst = false,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.create();
@@ -97,7 +96,9 @@ void main() {
         log.add('mkdir ${o.uri.queryParameters['path']}');
         return (mkdir ?? (_) => MockAdapter.text(''))(o);
       }
-      if (picked && o.uri.queryParameters['path'] == '/sub' && listSub != null) {
+      if (picked &&
+          o.uri.queryParameters['path'] == '/sub' &&
+          listSub != null) {
         return listSub(o);
       }
       return _listing(o);
@@ -123,7 +124,9 @@ void main() {
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<PreferencesStore>.value(value: prefs),
-        Provider<TransferService>(create: (_) => _RecordingTransfers(log)),
+        Provider<TransferService>(
+            create: (_) =>
+                _RecordingTransfers(log, endAfterFirst: endAfterFirst)),
         ChangeNotifierProvider<AuthController>.value(value: auth),
       ],
       child: l10nWrap(const BrowserScreen()),
@@ -141,6 +144,46 @@ void main() {
   }
 
   const enqueued = ['upload /sub/a.jpg', 'upload /sub/b.jpg'];
+
+  testWidgets('signing out stops a batch before the next file', (tester) async {
+    expect(await uploadTwoFiles(tester, endAfterFirst: true),
+        ['upload /sub/a.jpg']);
+  });
+
+  testWidgets('shared content waits for a destination before upload',
+      (tester) async {
+    const channel = MethodChannel('filebrowser_mobile/incoming');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => [
+              {'uri': 'content://example/1', 'name': 'Photo.jpg', 'size': 43},
+            ]);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await PreferencesStore.create();
+    final client = FileBrowserClient(
+        baseUrl: 'https://demo.example.com', adapter: MockAdapter(_listing))
+      ..adoptToken('tok');
+    final log = <String>[];
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider.value(value: prefs),
+        Provider<TransferService>(create: (_) => _RecordingTransfers(log)),
+        ChangeNotifierProvider<AuthController>(
+          create: (_) => _FakeAuth(client,
+              FbUser(username: 'u', canCreate: true, canModify: true), prefs),
+        ),
+      ],
+      child: l10nWrap(const BrowserScreen()),
+    ));
+    await tester.pumpAndSettle();
+    expect(log, isEmpty);
+    await tester.tap(find.text(l10nEn.browserUploadHere));
+    await tester.pumpAndSettle();
+    expect(log, ['upload /Photo.jpg']);
+  });
   ResponseBody notFound(RequestOptions _) =>
       MockAdapter.json({'message': 'not found'}, status: 404);
 
@@ -163,7 +206,8 @@ void main() {
         enqueued);
   });
 
-  testWidgets('listing 404 and the folder request fails: swallowed, files '
+  testWidgets(
+      'listing 404 and the folder request fails: swallowed, files '
       'still enqueued', (tester) async {
     expect(
         await uploadTwoFiles(tester,
@@ -173,7 +217,8 @@ void main() {
         ['mkdir /sub', ...enqueued]);
   });
 
-  testWidgets('"Upload folder": navigating during the walk does not move the '
+  testWidgets(
+      '"Upload folder": navigating during the walk does not move the '
       'uploads', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.create();

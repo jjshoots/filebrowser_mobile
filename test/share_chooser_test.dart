@@ -2,7 +2,6 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
@@ -32,13 +31,7 @@ ResponseBody _listing(RequestOptions _) => MockAdapter.json({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
-  });
-
-  Future<void> pumpBrowser(WidgetTester tester,
-      {bool canModify = true}) async {
+  Future<void> pumpBrowser(WidgetTester tester, {bool canModify = true}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.create();
     final client = FileBrowserClient(

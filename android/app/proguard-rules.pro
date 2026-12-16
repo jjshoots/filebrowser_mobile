@@ -6,3 +6,11 @@
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
 # local_auth (BiometricPrompt / crypto)
 -keep class androidx.biometric.** { *; }
+
+# Keep file names and URLs out of Android plugin diagnostics.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}

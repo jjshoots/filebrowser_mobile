@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.1
+
+- If your account has multiple drives, tap the drive name in **Files** to switch drives. A checkmark identifies the current drive.
+- Return from a folder to the same scroll position in list and grid views.
+- Browse the rest of a folder when an item has an invalid or ambiguous path.
+- Keep queued transfers on their original drive when you switch drives.
+- Use the Android picker to share files without granting access to your entire media library.
+- Keep previews and transfer retries separate across sessions. Signing out closes open viewers and clears the transfer list.
+- Require HTTPS for server connections and block redirects for authenticated previews and video streams.
+- Update Guava for Android to address [CVE-2026-102554](https://github.com/advisories/GHSA-xxph-c9ww-hj94).
+
+Before updating, finish any pending transfers. Android restarts the app during installation.
+
 ## 1.0.0
 
 Ametsuyu Files brings FileBrowser Quantum to Android 7.0 and later on ARM64 devices.

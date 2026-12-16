@@ -28,7 +28,8 @@ class FileBrowserApp extends StatelessWidget {
         Provider<LocalTree>(create: (_) => ChannelLocalTree()),
         Provider<TransferService>(
           create: (ctx) =>
-              TransferService(localTree: ctx.read<LocalTree>())..init(),
+              TransferService(localTree: ctx.read<LocalTree>(), prefs: prefs)
+                ..init(),
           dispose: (_, service) => service.dispose(),
         ),
         ChangeNotifierProvider<AuthController>(
@@ -38,28 +39,40 @@ class FileBrowserApp extends StatelessWidget {
           )..bootstrap(),
         ),
       ],
-      child: MaterialApp(
-        onGenerateTitle: (ctx) => AppLocalizations.of(ctx).appTitle,
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        debugShowCheckedModeBanner: false,
-        theme: ametsuyuTheme(Brightness.light),
-        darkTheme: ametsuyuTheme(Brightness.dark),
-        builder: (context, child) {
-          final dark = Theme.of(context).brightness == Brightness.dark;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value:
-                (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
-                    .copyWith(
-              statusBarColor: Colors.transparent,
-              systemNavigationBarColor: Colors.transparent,
-              systemNavigationBarContrastEnforced: false,
-            ),
-            child: child!,
-          );
-        },
-        home: const _AuthGate(),
-      ),
+      child: const SessionApp(),
+    );
+  }
+}
+
+/// Clear pushed file viewers and dialogs when the session ends.
+class SessionApp extends StatelessWidget {
+  const SessionApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = context
+        .select((AuthController auth) => auth.stage == AuthStage.authenticated);
+    return MaterialApp(
+      key: ValueKey(signedIn),
+      onGenerateTitle: (ctx) => AppLocalizations.of(ctx).appTitle,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      debugShowCheckedModeBanner: false,
+      theme: ametsuyuTheme(Brightness.light),
+      darkTheme: ametsuyuTheme(Brightness.dark),
+      builder: (context, child) {
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+              .copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          ),
+          child: child!,
+        );
+      },
+      home: const _AuthGate(),
     );
   }
 }

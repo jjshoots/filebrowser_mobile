@@ -18,7 +18,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_local_tree.dart';
@@ -65,8 +64,6 @@ Map<String, dynamic> _listing() {
 
 void main() {
   testWidgets('browse a camera folder and change selection', (tester) async {
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.create();
     final data = _listing();
@@ -115,8 +112,6 @@ void main() {
 
   testWidgets('track a thousand uploads on the Files tab', (tester) async {
     SharedPreferences.setMockInitialValues({});
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
     final prefs = await PreferencesStore.create();
     final uri = Uri.parse('content://camera/sample');
     final tree = FakeLocalTree(files: {

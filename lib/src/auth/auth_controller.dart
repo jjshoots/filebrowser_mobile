@@ -66,7 +66,7 @@ class AuthController extends ChangeNotifier {
 
   List<String> _availableSources = const [];
 
-  /// Source names offered on the [AuthStage.needsSource] selector.
+  /// Drives the server lists for this session.
   List<String> get availableSources => _availableSources;
 
   Future<void> bootstrap() async {
@@ -74,7 +74,11 @@ class AuthController extends ChangeNotifier {
     try {
       _hasSavedLogin = await _store.hasCredentials;
       if (!_hasSavedLogin) {
-        _setStage(AuthStage.needsSetup);
+        if (_prefs.transferOwner != null) {
+          await _finishForget();
+        } else {
+          _setStage(AuthStage.needsSetup);
+        }
       } else if (await _store.automaticSignIn) {
         await _restore();
       } else {
@@ -93,10 +97,12 @@ class AuthController extends ChangeNotifier {
     bool rememberMe = false,
   }) async {
     _setStage(AuthStage.busy);
+    var saving = false;
     try {
       final client = _createClient(baseUrl);
       final user = await client.login(username, password);
       if (rememberMe) {
+        saving = true;
         await _store.save(
           baseUrl: client.baseUrl,
           username: username,
@@ -108,6 +114,11 @@ class AuthController extends ChangeNotifier {
       _hasSavedLogin = rememberMe;
       await _startSession(client, user);
     } catch (e) {
+      _hasSavedLogin = false;
+      if (saving) {
+        await _store.clear();
+        await _prefs.setSourceName(null);
+      }
       _fail('Sign in failed: ${_friendly(e)}', AuthStage.needsSetup);
     }
   }
@@ -115,18 +126,21 @@ class AuthController extends ChangeNotifier {
   Future<bool> unlockWithBiometrics({bool staySignedIn = false}) async {
     _setStage(AuthStage.busy);
     try {
-      if (await _localAuth.isDeviceSupported()) {
-        final ok = await _localAuth.authenticate(
-          localizedReason: 'Unlock Ametsuyu Files',
-          options: const AuthenticationOptions(
-            stickyAuth: true,
-            biometricOnly: false,
-          ),
-        );
-        if (!ok) {
-          _fail('Biometric authentication was cancelled.', AuthStage.locked);
-          return false;
-        }
+      if (!await _localAuth.isDeviceSupported()) {
+        _fail('Set up a screen lock on your device to unlock your account.',
+            AuthStage.locked);
+        return false;
+      }
+      final ok = await _localAuth.authenticate(
+        localizedReason: 'Unlock Ametsuyu Files',
+        options: const AuthenticationOptions(
+          stickyAuth: true,
+          biometricOnly: false,
+        ),
+      );
+      if (!ok) {
+        _fail('Authentication canceled.', AuthStage.locked);
+        return false;
       }
       return await _restore(staySignedIn: staySignedIn);
     } catch (e) {
@@ -167,12 +181,35 @@ class AuthController extends ChangeNotifier {
     return true;
   }
 
-  /// Confirms the source the user picked on the [AuthStage.needsSource] selector.
+  /// Retry discovery if the server didn't list all drives at sign-in.
+  Future<void> refreshSources() async {
+    final client = _client;
+    if (client == null) return;
+    final sources = await client.listSources();
+    if (_client != client) return;
+    _availableSources = List.unmodifiable(sources.keys);
+    notifyListeners();
+  }
+
+  /// Select a drive without redirecting pending requests and upload retries.
   Future<void> selectSource(String name) async {
-    _client?.setSource(name);
-    if (_hasSavedLogin) await _prefs.setSourceName(name);
-    _availableSources = const [];
+    final client = _client;
+    if (client == null ||
+        client.source == name ||
+        !_availableSources.contains(name)) {
+      return;
+    }
+    if (_stage == AuthStage.authenticated) {
+      _client = _createClient(client.baseUrl)
+        ..adoptToken(client.token!)
+        ..onSessionExpired = client.onSessionExpired
+        ..onTokenChanged = client.onTokenChanged;
+      client.onSessionExpired = null;
+      client.onTokenChanged = null;
+    }
+    _client!.setSource(name);
     _setStage(AuthStage.authenticated);
+    if (_hasSavedLogin) await _prefs.setSourceName(name);
   }
 
   Future<void> signOut({bool forget = false}) async {
@@ -183,13 +220,24 @@ class AuthController extends ChangeNotifier {
       _hasSavedLogin = false;
       await _store.clear();
       await _prefs.setSourceName(null);
-      await _onForget?.call();
+      await _finishForget();
+      return;
     } else {
       // Lock must survive process death even if the user enabled automatic sign-in.
       await _store.setAutomaticSignIn(false);
       await _store.clearJwt();
     }
-    _setStage(clear ? AuthStage.needsSetup : AuthStage.locked);
+    _setStage(AuthStage.locked);
+  }
+
+  Future<void> _finishForget() async {
+    try {
+      await _onForget?.call();
+      _setStage(AuthStage.needsSetup);
+    } catch (_) {
+      _fail('You’re signed out. Restart the app to retry transfer cleanup.',
+          AuthStage.needsSetup);
+    }
   }
 
   void _detachClient() {
@@ -239,6 +287,7 @@ class AuthController extends ChangeNotifier {
     client.onSessionExpired = _handleSessionExpired;
     _client = client;
     _user = user;
+    _availableSources = List.unmodifiable(sources?.keys ?? const <String>[]);
     final saved = _hasSavedLogin ? _prefs.sourceName : null;
     if (saved != null && (sources == null || sources.containsKey(saved))) {
       client.setSource(saved);
@@ -253,7 +302,6 @@ class AuthController extends ChangeNotifier {
       await selectSource(sources.keys.first);
       return;
     }
-    _availableSources = sources.keys.toList();
     _setStage(AuthStage.needsSource);
   }
 

@@ -240,32 +240,60 @@ class _LockScreenState extends State<LockScreen> {
   }
 }
 
-/// Choose a source if the account has several and no saved selection.
+/// Choose a drive before browsing.
 class SourceSelectScreen extends StatelessWidget {
   const SourceSelectScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
-    final sources = auth.availableSources;
     return Scaffold(
       appBar:
           AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
-      body: ListView.separated(
-        padding: const EdgeInsets.all(16),
-        itemCount: sources.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 6),
-        itemBuilder: (_, i) => Card(
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              minTileHeight: 76,
-              leading: const CircleAvatar(child: Icon(Icons.storage_rounded)),
-              title: Text(sources[i]),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  context.read<AuthController>().selectSource(sources[i]),
-            )),
-      ),
+      body: DriveList(
+          drives: auth.availableSources, onSelected: auth.selectSource),
+    );
+  }
+}
+
+class DriveList extends StatelessWidget {
+  const DriveList({
+    super.key,
+    required this.drives,
+    required this.onSelected,
+    this.current,
+  });
+
+  final List<String> drives;
+  final ValueChanged<String> onSelected;
+  final String? current;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ListView.separated(
+      shrinkWrap: true,
+      padding: const EdgeInsets.all(16),
+      itemCount: drives.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 6),
+      itemBuilder: (_, i) {
+        final drive = drives[i];
+        final active = drive == current;
+        return Material(
+          color: active ? colors.primaryContainer : colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            minTileHeight: 64,
+            leading: const Icon(Icons.storage_rounded),
+            title: Text(drive),
+            selected: active,
+            selectedColor: colors.onPrimaryContainer,
+            trailing: active ? const Icon(Icons.check_rounded) : null,
+            onTap: () => onSelected(drive),
+          ),
+        );
+      },
     );
   }
 }

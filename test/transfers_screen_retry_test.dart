@@ -39,7 +39,8 @@ class _FailingRetry extends TransferService {
   int retries = 0;
 
   @override
-  Future<String> retry(TransferRecord record, {required String token}) {
+  Future<String> retry(TransferRecord record,
+      {required FileBrowserClient client}) {
     retries++;
     throw const LocalTreeException(
         'size: provider does not report a byte length');

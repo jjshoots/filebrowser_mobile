@@ -22,7 +22,7 @@ FbResource searchResource(FbSearchResult hit, {String root = '/'}) =>
 
 /// Resolve a search hit relative to the folder you searched.
 String resolveSearchPath(String root, String relative) {
-  var rel = relative.trim();
+  var rel = relative;
   while (rel.startsWith('/')) {
     rel = rel.substring(1);
   }
@@ -291,7 +291,7 @@ class _ResultTile extends StatelessWidget {
           child: SizedBox.square(
               dimension: 44, child: FilePreview(item: result, client: client)),
         ),
-        title: Text(result.name, overflow: TextOverflow.ellipsis),
+        title: Text(result.displayName, overflow: TextOverflow.ellipsis),
         subtitle: Text(parent, overflow: TextOverflow.ellipsis),
         onTap: onTap,
       ),

@@ -56,6 +56,32 @@ void main() {
   });
 
   group('URL construction', () {
+    test('retry accepts only the matching server and transfer endpoint', () {
+      final client = FileBrowserClient(baseUrl: 'https://server.example/base');
+      expect(client.acceptsTransferUrl(
+          'https://server.example/base/api/resources/download?source=books',
+          upload: false), isTrue);
+      for (final url in [
+        'https://other.example/base/api/resources',
+        'https://server.example:444/base/api/resources',
+        'http://server.example/base/api/resources',
+        'https://server.example/other/api/resources',
+        'https://server.example/base/api/resources/download',
+      ]) {
+        expect(client.acceptsTransferUrl(url, upload: true), isFalse, reason: url);
+      }
+    });
+
+    test('preview identity stays local to the signed-in client', () {
+      final a = FileBrowserClient(baseUrl: 'https://host')..adoptToken('sample-token');
+      final b = FileBrowserClient(baseUrl: 'https://host');
+      final url = a.previewUri('/image.jpg');
+      final key = a.previewCacheKey(url);
+      expect(key, isNot(contains('sample-token')));
+      expect(key, isNot(b.previewCacheKey(url)));
+      expect(key, a.previewCacheKey(url));
+      expect(key, isNot(a.previewCacheKey(a.previewUri('/image.jpg', size: 'large'))));
+    });
     test('listDirectory carries source + path query params', () async {
       final (client, adapter) = makeClient((_) => MockAdapter.json({
             'name': 'd',
@@ -76,6 +102,8 @@ void main() {
       final (client, adapter) = makeClient(
           (_) => MockAdapter.json([
                 {'path': '/a.txt', 'type': 'text', 'source': 'mydisk'},
+                {'path': r'/Team\Europe/notes.txt', 'type': 'text'},
+                {'path': '/folder/../notes.txt', 'type': 'text'},
               ]));
       final hits = await client.search('/My Photos/2024', 'rëport space');
       final uri = adapter.requests.last.uri;
@@ -451,6 +479,23 @@ void main() {
   });
 
   group('base URL policy', () {
+    test('rejects ambiguous server addresses and embedded secrets', () {
+      for (final input in [
+        'https://',
+        'ftp://demo.example.com',
+        'https://name:password@demo.example.com',
+        'demo.example.com?token=sample',
+        'https://demo.example.com/files#view',
+        'https://bad host',
+        'https://demo.example.com:70000',
+        'https://demo.example.com\\folder',
+      ]) {
+        expect(FileBrowserClient.isAllowedBaseUrl(input), isFalse, reason: input);
+        expect(() => FileBrowserClient(baseUrl: input), throwsArgumentError);
+      }
+      expect(FileBrowserClient(baseUrl: 'HOST:8443/files/').baseUrl,
+          'https://host:8443/files');
+    });
     test('rejects http:// to a non-local host', () {
       expect(() => FileBrowserClient(baseUrl: 'http://demo.example.com'),
           throwsArgumentError);

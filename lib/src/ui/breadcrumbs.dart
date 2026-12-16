@@ -37,6 +37,7 @@ class Breadcrumbs extends StatelessWidget {
     required this.path,
     required this.onTap,
     this.rootLabel,
+    this.showRoot = true,
   });
 
   /// Current `/`-rooted directory path.
@@ -47,18 +48,19 @@ class Breadcrumbs extends StatelessWidget {
 
   /// Label of the root crumb; defaults to the localized "Files".
   final String? rootLabel;
+  final bool showRoot;
 
   @override
   Widget build(BuildContext context) {
     final crumbs = breadcrumbsFor(path,
         rootLabel: rootLabel ?? AppLocalizations.of(context).breadcrumbsRoot);
     final theme = Theme.of(context);
-    final activeColor = theme.appBarTheme.foregroundColor ??
-        theme.colorScheme.onSurface;
+    final activeColor =
+        theme.appBarTheme.foregroundColor ?? theme.colorScheme.onSurface;
     final mutedColor = activeColor.withValues(alpha: 0.7);
 
     final children = <Widget>[];
-    for (var i = 0; i < crumbs.length; i++) {
+    for (var i = showRoot ? 0 : 1; i < crumbs.length; i++) {
       final crumb = crumbs[i];
       final isLast = i == crumbs.length - 1;
       if (i > 0) {

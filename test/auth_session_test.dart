@@ -1,22 +1,50 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
+import 'package:filebrowser_mobile/src/api/models.dart';
 import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/auth/secure_store.dart';
+import 'package:filebrowser_mobile/src/app.dart';
 import 'package:filebrowser_mobile/src/data/preferences_store.dart';
+import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
+import 'package:filebrowser_mobile/src/ui/item_actions.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/l10n.dart';
 import 'support/mock_adapter.dart';
 
+class _ShareDownloads extends TransferService {
+  _ShareDownloads(this.auth);
+
+  final AuthController auth;
+  final drives = <String?>[];
+
+  @override
+  Future<String> downloadToCache({
+    required Uri downloadUrl,
+    required String token,
+    required String filename,
+  }) async {
+    drives.add(downloadUrl.queryParameters['source']);
+    if (drives.length == 2) throw StateError('Stop before system sharing');
+    await auth.selectSource('photos');
+    return '/cache/$filename';
+  }
+}
+
 class _DeviceAuth extends LocalAuthentication {
+  bool supported = true;
   bool unlocked = false;
   int prompts = 0;
 
   @override
-  Future<bool> isDeviceSupported() async => true;
+  Future<bool> isDeviceSupported() async => supported;
 
   @override
   Future<bool> authenticate({
@@ -92,9 +120,52 @@ void main() {
     await next.bootstrap();
     expect(next.stage, AuthStage.authenticated);
     expect(next.client!.source, 'books');
+    expect(next.availableSources, ['photos', 'books']);
     expect(next.user!.username, 'Sam');
     expect(logins, 1);
     expect(device.prompts, 0);
+  });
+
+  test('switching drives keeps pending transfers on their original drive',
+      () async {
+    final auth = launch();
+    await signIn(auth);
+    await auth.selectSource('books');
+    final original = auth.client!;
+    await auth.selectSource('photos');
+    await original.pauseUpload('/same.mp4');
+    expect(adapter.requests.last.uri.queryParameters['source'], 'books');
+    expect(auth.client!.uploadUri('/same.mp4').queryParameters['source'],
+        'photos');
+    expect(auth.client!.token, original.token);
+    expect(auth.availableSources, ['photos', 'books']);
+    expect(logins, 1);
+
+    original.onSessionExpired?.call();
+    original.onTokenChanged?.call(_token(900));
+    await pumpEventQueue();
+    expect(await vault.readJwt(), auth.client!.token);
+    final next = launch();
+    await next.bootstrap();
+    expect(next.client!.source, 'photos');
+    expect(logins, 1);
+  });
+
+  testWidgets('sending copies keeps all files on the original drive',
+      (tester) async {
+    final auth = launch();
+    await tester.runAsync(() => signIn(auth, remember: false));
+    await auth.selectSource('books');
+    final downloads = _ShareDownloads(auth);
+    addTearDown(downloads.dispose);
+    final actions = ItemActions(auth: auth, transfers: downloads, prefs: prefs);
+    await tester.pumpWidget(l10nWrap(const Scaffold()));
+    await actions.shareNative(tester.element(find.byType(Scaffold)), [
+      for (final name in ['a', 'b'])
+        FbResource(path: '/$name', name: name, isDir: false, size: 1),
+    ]);
+    expect(auth.client!.source, 'photos');
+    expect(downloads.drives, ['books', 'books']);
   });
 
   test('remembered login refreshes an expired token on restart', () async {
@@ -112,6 +183,10 @@ void main() {
     final auth = launch();
     await signIn(auth, remember: false);
     await auth.selectSource('books');
+    await auth.selectSource('photos');
+    expect(auth.client!.source, 'photos');
+    await auth.selectSource('unknown');
+    expect(auth.client!.source, 'photos');
     auth.client!.onTokenChanged?.call(_token(500));
     await pumpEventQueue();
     expect(auth.stage, AuthStage.authenticated);
@@ -131,6 +206,74 @@ void main() {
     expect(auth.client, isNull);
     expect(await vault.read(), isNull);
     expect(await vault.readJwt(), isNull);
+  });
+
+  test('cleanup failure cannot strand an account after sign-out', () async {
+    await prefs.setTransferOwner('previous');
+    final auth = AuthController(
+      prefs: prefs,
+      store: vault,
+      onForget: () async => throw StateError('Storage unavailable'),
+      clientFactory: (url) => FileBrowserClient(baseUrl: url, adapter: adapter),
+    );
+    await auth.bootstrap();
+    expect(auth.stage, AuthStage.needsSetup);
+    await signIn(auth);
+    await auth.signOut(forget: true);
+    expect(auth.stage, AuthStage.needsSetup);
+    expect(auth.client, isNull);
+    expect(await vault.read(), isNull);
+    expect(auth.error, isNotNull);
+  });
+
+  testWidgets('signing out dismisses private routes', (tester) async {
+    final auth = launch();
+    await tester.runAsync(() => signIn(auth, remember: false));
+    await auth.selectSource('books');
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider.value(value: prefs),
+        Provider<TransferService>(
+            create: (_) => TransferService(), dispose: (_, s) => s.dispose()),
+        ChangeNotifierProvider.value(value: auth),
+      ],
+      child: const SessionApp(),
+    ));
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Private file')))));
+    await tester.pumpAndSettle();
+    expect(find.text('Private file'), findsOneWidget);
+    await auth.signOut();
+    await tester.pumpAndSettle();
+    expect(find.text('Private file'), findsNothing);
+    expect(find.text('Continue'), findsOneWidget);
+  });
+
+  test('an unavailable device lock cannot unlock a saved account', () async {
+    final auth = launch();
+    await signIn(auth);
+    await auth.signOut();
+    device.supported = false;
+    expect(await auth.unlockWithBiometrics(staySignedIn: true), isFalse);
+    expect(auth.stage, AuthStage.locked);
+    expect(auth.client, isNull);
+    expect(await vault.automaticSignIn, isFalse);
+    expect(logins, 1);
+  });
+
+  test('a rejected setup session leaves no saved credentials', () async {
+    adapter = MockAdapter((request) => request.uri.path.endsWith('/auth/login')
+        ? MockAdapter.text(_token(3600))
+        : MockAdapter.text('Unauthorized', status: 401));
+    final auth = launch();
+    await signIn(auth);
+    expect(auth.stage, AuthStage.needsSetup);
+    expect(await vault.read(), isNull);
+    expect(await vault.readJwt(), isNull);
+    expect(await vault.automaticSignIn, isFalse);
+    expect(auth.hasSavedLogin, isFalse);
   });
 
   test('upgrades stay locked until successful unlock with explicit consent',
@@ -211,6 +354,7 @@ void main() {
     await signIn(auth);
     await auth.selectSource('books');
     await auth.signOut(forget: true);
+    expect(auth.availableSources, isEmpty);
     expect(purges, 1);
     expect(await vault.read(), isNull);
     expect(await vault.readJwt(), isNull);

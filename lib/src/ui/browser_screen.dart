@@ -3,9 +3,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
@@ -22,6 +22,7 @@ import 'destination_picker.dart';
 import 'error_display.dart';
 import 'image_gallery_screen.dart';
 import 'item_actions.dart';
+import 'login_screen.dart';
 import 'resource_view.dart';
 import 'search_screen.dart';
 import 'selection_controller.dart';
@@ -48,14 +49,25 @@ String folderUploadMessage(
 }
 
 /// Browse the selected source and manage transfers and shared links.
-class BrowserScreen extends StatefulWidget {
+class BrowserScreen extends StatelessWidget {
   const BrowserScreen({super.key});
 
   @override
-  State<BrowserScreen> createState() => _BrowserScreenState();
+  Widget build(BuildContext context) {
+    // Each drive owns its listing, selection, and pending browser actions.
+    final client = context.select((AuthController auth) => auth.client);
+    return _DriveBrowser(key: ObjectKey(client));
+  }
 }
 
-class _BrowserScreenState extends State<BrowserScreen> {
+class _DriveBrowser extends StatefulWidget {
+  const _DriveBrowser({super.key});
+
+  @override
+  State<_DriveBrowser> createState() => _BrowserScreenState();
+}
+
+class _BrowserScreenState extends State<_DriveBrowser> {
   String _path = '/';
   late Future<FbResource> _listing;
   late SortKey _sortKey;
@@ -84,8 +96,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   // Inbound share (SEND / SEND_MULTIPLE) plumbing: a subscription for files
   // shared while the app is alive, plus a guard so two share events can't drive
   // overlapping destination pickers/upload runs at once.
-  StreamSubscription<List<SharedMediaFile>>? _shareSub;
+  static const _incoming = OptionalMethodChannel('filebrowser_mobile/incoming');
   bool _handlingShare = false;
+  bool _sharePending = false;
 
   PreferencesStore get _prefs => context.read<PreferencesStore>();
 
@@ -130,7 +143,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  FileBrowserClient get _client => context.read<AuthController>().client!;
+  late final FileBrowserClient _client = context.read<AuthController>().client!;
   TransferService get _transfers => context.read<TransferService>();
   LocalTree get _localTree => context.read<LocalTree>();
 
@@ -158,26 +171,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _initShareIntake();
   }
 
-  /// Wires inbound share-into-app: the one-shot intent that launched/relaunched
-  /// the app, plus the stream of shares received while it is already running.
-  /// Each batch routes through [_handleSharedFiles]. The app still launches
-  /// normally when there is no share (empty list -> no-op).
   void _initShareIntake() {
-    ReceiveSharingIntent.instance.getInitialMedia().then((files) {
-      _handleSharedFiles(files);
-      // Consume the initial intent so a later rebuild doesn't replay it.
-      ReceiveSharingIntent.instance.reset();
-      // Swallow plugin-unavailable errors (e.g. in tests / unsupported hosts)
-      // so the browser still launches normally without a share.
-    }).catchError((_) {});
-    _shareSub = ReceiveSharingIntent.instance
-        .getMediaStream()
-        .listen(_handleSharedFiles, onError: (_) {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _incoming.setMethodCallHandler((_) => _handleSharedFiles());
+      unawaited(_handleSharedFiles());
+    });
   }
 
   @override
   void dispose() {
-    _shareSub?.cancel();
+    _incoming.setMethodCallHandler(null);
     _selection.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -200,6 +204,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (_path == '/') return;
     final parent = p.dirname(_path);
     _open(parent == '.' ? '/' : parent);
+  }
+
+  Future<void> _switchDrive({bool refresh = false}) async {
+    final auth = context.read<AuthController>();
+    if (refresh) {
+      try {
+        await auth.refreshSources();
+      } catch (e) {
+        if (mounted) showErrorSnackBar(ScaffoldMessenger.of(context), '$e');
+        return;
+      }
+      if (!mounted || auth.client != _client) return;
+    }
+    if (!auth.availableSources.any((name) => name != _client.source)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(_loc.noOtherDrives)));
+      return;
+    }
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(AppLocalizations.of(sheet).sourceSelectTitle,
+              style: Theme.of(sheet).textTheme.titleLarge),
+          Flexible(
+            child: DriveList(
+              drives: auth.availableSources,
+              current: _client.source,
+              onSelected: (name) => Navigator.pop(sheet, name),
+            ),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted || chosen == null || auth.client != _client) return;
+    await auth.selectSource(chosen);
   }
 
   // --- search ----------------------------------------------------------------
@@ -402,6 +443,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         failures.add('${item.name}: $e');
       }
     }
+    if (!mounted) return;
     _selection.exit();
     _open(_path);
     if (failures.isNotEmpty) {
@@ -427,6 +469,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final choice = await _actions.chooseSaveLocation(context);
     if (choice == null || !mounted) return;
     final token = await _freshToken();
+    if (!mounted) return;
     if (token == null) {
       showErrorSnackBar(messenger, loc.errorSessionExpiredDownload);
       return;
@@ -475,6 +518,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       onConflict: _resolveConflict,
       moveIntoSelfError: loc.batchMoveIntoSelfError,
     );
+    if (!mounted) return;
     _selection.exit();
     _open(_path);
     final verb =
@@ -512,6 +556,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// batch. Returns null to abort the remainder.
   Future<ConflictChoice?> _resolveConflict(
       FbResource item, String targetPath) async {
+    if (!mounted) return null;
     if (_bulkConflictChoice != null) return _bulkConflictChoice;
     final loc = _loc;
     var applyAll = false;
@@ -561,7 +606,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (result == null || !mounted) return;
     final pending = [
       for (final f in result.files)
-        if (f.path != null) (localPath: f.path!, name: f.name),
+        if (f.path != null) (source: PathUploadSource(f.path!), name: f.name),
     ];
     await _uploadFilesToDir(pending, destDir);
   }
@@ -594,6 +639,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final destDir = _path;
     final client = _client;
     final transfers = _transfers;
+    final generation = transfers.generation;
     final localTree = _localTree;
     final ({int enqueued, int failed}) counts;
     var effectiveFolder = '';
@@ -641,7 +687,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         showErrorSnackBar(messenger, loc.errorSessionExpiredUpload);
         return;
       }
+      if (transfers.generation != generation) return;
       counts = await _enqueueTree(
+        generation: generation,
         client: client,
         transfers: transfers,
         files: files,
@@ -672,6 +720,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<({int enqueued, int failed})> _enqueueTree({
     required FileBrowserClient client,
     required TransferService transfers,
+    required int generation,
     required List<LocalTreeFile> files,
     required String destDir,
     required String folder,
@@ -688,6 +737,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     await client.ensureDirectories(targets.map(p.posix.dirname));
     var enqueued = 0, failed = 0;
     for (final (i, f) in files.indexed) {
+      if (generation != transfers.generation) break;
       try {
         await transfers.upload(
           client: client,
@@ -715,7 +765,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     // Read before the await: no context lookup after it.
     final auth = context.read<AuthController>();
     await auth.ensureFreshSession();
-    return auth.client!.token;
+    return auth.client == _client ? _client.token : null;
   }
 
   /// Enqueues [files] into [destDir], resolving per-file name clashes against
@@ -729,13 +779,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// user was looking at it) it is created once, best-effort, before the
   /// enqueue.
   Future<void> _uploadFilesToDir(
-      List<({String localPath, String name})> files, String destDir) async {
+      List<({UploadSource source, String name})> files, String destDir) async {
     if (files.isEmpty) return;
+    if (files.any((f) => !isSafeFileName(f.name))) {
+      showErrorSnackBar(ScaffoldMessenger.of(context), _loc.invalidFileName);
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context);
     final loc = _loc;
     // Captured before the first await (see [_uploadFolder]).
     final client = _client;
     final transfers = _transfers;
+    final generation = transfers.generation;
 
     // Snapshot the destination's current names so conflicts can be detected and
     // keep-both variants generated purely. A listing failure degrades to "no
@@ -759,6 +814,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       showErrorSnackBar(messenger, loc.errorSessionExpiredUpload);
       return;
     }
+    if (generation != transfers.generation) return;
     if (missing) {
       // One try, best-effort like the listing: it must never block the
       // enqueue (an upload started offline is queued by the plugin and sent
@@ -779,6 +835,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         if (bulk != null) {
           policy = bulk;
         } else {
+          if (!mounted) break;
           final decision = await _promptUploadConflict(f.name);
           if (decision == null) break; // user cancelled — stop the remainder
           policy = decision.choice;
@@ -794,11 +851,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // Reserve the chosen name so a later same-named file in this batch clashes
       // (and dedupes) against it too.
       taken.add(plan.name);
+      if (generation != transfers.generation) return;
       final target = _childPath(destDir, plan.name);
       await transfers.upload(
         client: client,
         remotePath: target,
-        source: PathUploadSource(f.localPath),
+        source: f.source,
         token: token,
         override: plan.action == UploadAction.overwrite,
       );
@@ -867,30 +925,40 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return (choice: choice, applyAll: applyAll);
   }
 
-  /// Handles files shared into the app from another app (SEND / SEND_MULTIPLE).
-  /// Brings up the destination picker, then uploads the file-backed shares
-  /// (images/videos/files; text/url shares are ignored) through the same
-  /// conflict-aware path as a manual upload. Re-entrant guard prevents two
-  /// share events from racing.
-  Future<void> _handleSharedFiles(List<SharedMediaFile> shared) async {
-    final pending = [
-      for (final s in shared)
-        if (s.type != SharedMediaType.text && s.type != SharedMediaType.url)
-          (localPath: s.path, name: p.basename(s.path)),
-    ];
-    if (_handlingShare || !mounted) return;
-    if (pending.isEmpty) {
-      // An empty list is the normal no-share launch; a non-empty share with no
-      // file-backed items (a stray text/link share) gets explicit feedback
-      // rather than the app silently coming forward and doing nothing.
-      if (shared.isNotEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(_loc.browserOnlyFilesUpload)));
-      }
+  /// Keep incoming files as Android content URIs until you choose a destination.
+  Future<void> _handleSharedFiles() async {
+    if (!mounted) return;
+    if (_handlingShare) {
+      _sharePending = true;
       return;
     }
     _handlingShare = true;
     try {
+      final shared = await _incoming.invokeListMethod<Object?>('take');
+      if (!mounted || shared == null || shared.isEmpty) return;
+      final pending = <({UploadSource source, String name})>[];
+      for (final entry in shared) {
+        if (entry is! Map ||
+            entry['name'] is! String ||
+            entry['uri'] is! String) {
+          throw const FormatException();
+        }
+        final name = entry['name'] as String;
+        final uri = Uri.parse(entry['uri'] as String);
+        if (!isSafeFileName(name) ||
+            uri.scheme != 'content' ||
+            uri.host.isEmpty) {
+          throw const FormatException();
+        }
+        final size = entry['size'];
+        pending.add((
+          source: UriUploadSource(
+              uri: uri,
+              name: name,
+              size: size is int && size >= 0 ? size : null),
+          name: name,
+        ));
+      }
       final dest = await Navigator.of(context).push<String>(
         MaterialPageRoute(
           builder: (_) => DestinationPicker(
@@ -906,8 +974,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
       await _uploadFilesToDir(pending, dest);
       // Refresh if the share landed in the directory currently on screen.
       if (mounted && dest == _path) _open(_path);
+    } on Exception {
+      if (mounted) {
+        showErrorSnackBar(
+            ScaffoldMessenger.of(context), _loc.browserOnlyFilesUpload);
+      }
     } finally {
       _handlingShare = false;
+      if (_sharePending && mounted) {
+        _sharePending = false;
+        unawaited(_handleSharedFiles());
+      }
     }
   }
 
@@ -938,11 +1015,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (name == null || name.isEmpty) return;
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!isSafeFileName(name)) {
+      showErrorSnackBar(messenger, loc.invalidFileName);
+      return;
+    }
     final dir = p.posix.join(_path == '/' ? '' : _path, name);
     final target = dir.startsWith('/') ? dir : '/$dir';
     try {
       await _client.makeDirectory(target);
-      _open(_path);
+      if (mounted) _open(_path);
     } catch (e) {
       showErrorSnackBar(messenger, loc.browserCouldNotCreateFolder('$e'));
     }
@@ -1063,6 +1144,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Widget _files(bool showCreate, bool waiting, Object? error) {
     final items = _visibleItems;
+    final skipped = _sortedListing?.hasSkippedItems ?? false;
     return SafeArea(
       top: false,
       bottom: false,
@@ -1073,11 +1155,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
           await _listing.then<void>((_) {}, onError: (Object _) {});
         },
         child: CustomScrollView(
-          key: PageStorageKey((_path, _grid)),
+          // Restore the offset only when the folder has enough rows to scroll.
+          key: waiting || error != null
+              ? const ValueKey('loading')
+              : PageStorageKey(
+                  (_client.source, p.posix.normalize(_path), _grid)),
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(child: _folderHeader()),
+            if (skipped)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(_loc.skippedPaths,
+                      style: Theme.of(context).textTheme.bodyMedium),
+                ),
+              ),
             if (waiting)
               const SliverToBoxAdapter(child: LinearProgressIndicator())
             else if (error != null)
@@ -1087,7 +1181,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   onRetry: () => _open(_path),
                 ),
               )
-            else if (items.isEmpty)
+            else if (items.isEmpty && !skipped)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
@@ -1151,6 +1245,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             tooltip: loc.browserMoreOptionsTooltip,
             position: PopupMenuPosition.under,
             onSelected: (v) {
+              if (v == 'drive') _switchDrive(refresh: true);
               if (v == 'refresh') _open(_path);
               if (v == 'status') _openStatus();
               if (v == 'dlfolder') _setDownloadFolder();
@@ -1161,6 +1256,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             },
             itemBuilder: (_) => [
               for (final (value, icon, label) in [
+                ('drive', Icons.storage_rounded, loc.switchDrive),
                 ('status', Icons.dns_outlined, loc.statusTitle),
                 (
                   'dlfolder',
@@ -1207,24 +1303,70 @@ class _BrowserScreenState extends State<BrowserScreen> {
     };
     final root = _path == '/';
     final parent = p.posix.dirname(_path);
+    final drive = _client.source;
+    final drives = context.watch<AuthController>().availableSources;
+    final canSwitch = drive != null && drives.length > 1;
+    final picker = canSwitch
+        ? Tooltip(
+            message: loc.switchDrive,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _selection.active ? null : _switchDrive,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(
+                    child: Text(drive,
+                        style: root
+                            ? theme.textTheme.headlineLarge
+                            : theme.textTheme.titleMedium
+                                ?.copyWith(color: theme.colorScheme.primary),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.expand_more_rounded,
+                      size: root ? 28 : 20, color: theme.colorScheme.primary),
+                ]),
+              ),
+            ),
+          )
+        : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!root && parent != '/')
-          Breadcrumbs(path: parent, rootLabel: loc.myFiles, onTap: _open),
-        Row(children: [
-          if (!root)
-            IconButton(
-              icon: const Icon(Icons.arrow_back_rounded),
-              tooltip: loc.browserUpTooltip,
-              onPressed: _goUp,
+          Row(children: [
+            if (picker != null)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.5),
+                child: picker,
+              ),
+            Flexible(
+              child: Breadcrumbs(
+                  path: parent,
+                  rootLabel: loc.myFiles,
+                  onTap: _open,
+                  showRoot: picker == null),
             ),
-          Expanded(
-              child: Text(root ? loc.myFiles : p.posix.basename(_path),
-                  style: theme.textTheme.headlineLarge,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis)),
-        ]),
+          ])
+        else if (picker != null)
+          picker,
+        if (!root || picker == null)
+          Row(children: [
+            if (!root)
+              IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                tooltip: loc.browserUpTooltip,
+                onPressed: _goUp,
+              ),
+            Expanded(
+                child: Text(root ? loc.myFiles : p.posix.basename(_path),
+                    style: theme.textTheme.headlineLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis)),
+          ]),
         const SizedBox(height: 10),
         Row(children: [
           Expanded(

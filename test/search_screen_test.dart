@@ -57,6 +57,7 @@ void main() {
     });
 
     test('unicode and spaces are preserved verbatim', () {
+      expect(resolveSearchPath('/', ' a.txt '), '/ a.txt ');
       expect(resolveSearchPath('/Mes Photos', 'été/plage.jpg'),
           '/Mes Photos/été/plage.jpg');
       expect(resolveSearchPath('/', 'résumé final.pdf'), '/résumé final.pdf');

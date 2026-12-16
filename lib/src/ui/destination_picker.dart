@@ -112,6 +112,10 @@ class _DestinationPickerState extends State<DestinationPicker> {
     if (name == null || name.isEmpty) return;
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (!isSafeFileName(name)) {
+      showErrorSnackBar(messenger, loc.invalidFileName);
+      return;
+    }
     final dir = p.posix.join(_path == '/' ? '' : _path, name);
     final target = dir.startsWith('/') ? dir : '/$dir';
     try {
@@ -135,7 +139,11 @@ class _DestinationPickerState extends State<DestinationPicker> {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Breadcrumbs(path: _path, onTap: _open),
+              child: Breadcrumbs(
+                path: _path,
+                rootLabel: widget.client.source,
+                onTap: _open,
+              ),
             ),
           ),
         ),
@@ -171,7 +179,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
               return ListTile(
                 leading: Icon(Icons.folder,
                     color: blocked ? Theme.of(context).disabledColor : null),
-                title: Text(f.name,
+                title: Text(f.displayName,
                     style: blocked
                         ? TextStyle(color: Theme.of(context).disabledColor)
                         : null),

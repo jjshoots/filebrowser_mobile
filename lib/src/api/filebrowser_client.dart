@@ -38,7 +38,7 @@ class PreviewTooLarge implements Exception {
 /// call sites pass only paths.
 class FileBrowserClient {
   FileBrowserClient({required String baseUrl, HttpClientAdapter? adapter})
-      : _baseUrl = _normalizeBase(baseUrl),
+      : _baseUrl = normalizeBase(baseUrl),
         // Do not follow redirects: the underlying HttpClient re-sends the
         // Authorization/X-Password headers to the redirect target, so an
         // open-redirect or hostile proxy could siphon the token to another
@@ -116,41 +116,38 @@ class FileBrowserClient {
     return exp.isAfter(DateTime.now().add(margin));
   }
 
-  static String _normalizeBase(String url) {
-    var u = url.trim();
-    // Enforce TLS: an explicit http:// base is rejected (credentials and the
-    // JWT travel in headers and must never go out in cleartext); a schemeless
-    // host defaults to https://. Loopback hosts are exempt — the traffic
-    // never crosses a network — which is what dev setups and the integration
-    // tests (local quantum on :8080) use. Mirrored by the Android
-    // networkSecurityConfig, which likewise permits cleartext only to these
-    // hosts.
-    if (u.startsWith('http://') && !_isLoopback(u)) {
+  /// Use one URL policy for sign-in, stored accounts, and public links.
+  static String normalizeBase(String input) {
+    final value = input.trim();
+    final url = value.contains('://') ? value : 'https://$value';
+    final uri = Uri.tryParse(url);
+    const release = bool.fromEnvironment('dart.vm.product');
+    const local = {'localhost', '127.0.0.1', '::1', '10.0.2.2'};
+    if (uri == null ||
+        !uri.hasAuthority ||
+        uri.host.isEmpty ||
+        uri.authority.contains('@') ||
+        uri.host.contains('%') ||
+        uri.port <= 0 ||
+        uri.port > 65535 ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        value.contains(RegExp(r'[\s\\\x00-\x1f\x7f]')) ||
+        !(uri.scheme == 'https' ||
+            (!release && uri.scheme == 'http' && local.contains(uri.host)))) {
       throw ArgumentError(
-          'Insecure http:// server URLs are not allowed — use https://.');
+          'Enter an HTTPS server address without credentials, a query, or a fragment.');
     }
-    if (!u.startsWith('http://') && !u.startsWith('https://')) {
-      u = 'https://$u';
-    }
-    return u.endsWith('/') ? u.substring(0, u.length - 1) : u;
+    return uri.toString().replaceFirst(RegExp(r'/+$'), '');
   }
 
-  /// True when [url]'s host is local to the machine (or, for `10.0.2.2`, the
-  /// Android emulator's alias for its host), so cleartext cannot leave it.
-  static bool _isLoopback(String url) {
-    final host = Uri.tryParse(url.trim())?.host ?? '';
-    return host == 'localhost' ||
-        host == '127.0.0.1' ||
-        host == '::1' ||
-        host == '10.0.2.2';
-  }
-
-  /// Whether [url] is an acceptable server URL: https://, schemeless, or
-  /// http:// to a loopback host. Used by the login form to reject cleartext
-  /// before setup.
   static bool isAllowedBaseUrl(String url) {
-    final u = url.trim().toLowerCase();
-    return !u.startsWith('http://') || _isLoopback(u);
+    try {
+      normalizeBase(url);
+      return true;
+    } on ArgumentError {
+      return false;
+    }
   }
 
   /// Builds `<base>/api/<segment>` (no trailing slash).
@@ -183,7 +180,8 @@ class FileBrowserClient {
   /// Quantum takes the username via query and the password (URL-encoded) and
   /// optional TOTP code via the `X-Password`/`X-Secret` headers; the JWT comes
   /// back as a plain-text body.
-  Future<FbUser> login(String username, String password, {String otp = ''}) async {
+  Future<FbUser> login(String username, String password,
+      {String otp = ''}) async {
     final resp = await _dio.postUri(
       _endpoint('auth/login')
           .replace(queryParameters: {'username': username, 'recaptcha': ''}),
@@ -277,7 +275,10 @@ class FileBrowserClient {
     final isRenew = req.extra[_kRenewMarker] == true;
     final alreadyRetried = req.extra[_kRetriedMarker] == true;
 
-    if (!is401 || !wasAuthenticated || isRenew || alreadyRetried ||
+    if (!is401 ||
+        !wasAuthenticated ||
+        isRenew ||
+        alreadyRetried ||
         _token == null) {
       handler.next(err);
       return;
@@ -452,6 +453,24 @@ class FileBrowserClient {
         {'path': path, 'size': size, 'inline': 'true'},
       );
 
+  // A preview URL can identify different content for two accounts.
+  late final _previewSession = const Uuid().v4();
+
+  String previewCacheKey(Uri url) => '$_previewSession:$url';
+
+  /// A retry can target another drive on this server, but only the original API.
+  bool acceptsTransferUrl(String url, {required bool upload}) {
+    final target = Uri.tryParse(url);
+    final expected = _endpoint(upload ? 'resources' : 'resources/download');
+    return target != null &&
+        target.userInfo.isEmpty &&
+        !target.hasFragment &&
+        target.scheme == expected.scheme &&
+        target.host == expected.host &&
+        target.port == expected.port &&
+        target.path == expected.path;
+  }
+
   /// Upload target URL: `POST` here with the file's raw bytes as the body.
   /// The server replies 409 Conflict when the path exists and [override] is
   /// false.
@@ -624,7 +643,8 @@ class FileBrowserClient {
         'overwrite': overwrite,
         'rename': keepBoth,
       }),
-      options: Options(headers: _bearer(), contentType: Headers.jsonContentType),
+      options:
+          Options(headers: _bearer(), contentType: Headers.jsonContentType),
     );
   }
 
@@ -658,11 +678,13 @@ class FileBrowserClient {
       cancelToken: cancelToken,
       options: _authOptions(),
     );
-    final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;
+    final data =
+        resp.data is String ? jsonDecode(resp.data as String) : resp.data;
     if (data is! List) return const [];
     return data
         .whereType<Map>()
         .map((m) => FbSearchResult.fromJson(m.cast<String, dynamic>()))
+        .where((hit) => isUsableRemotePath(hit.path))
         .toList();
   }
 
@@ -723,7 +745,8 @@ class FileBrowserClient {
         'expires': expires ?? '',
         'unit': unit ?? '',
       }),
-      options: Options(headers: _bearer(), contentType: Headers.jsonContentType),
+      options:
+          Options(headers: _bearer(), contentType: Headers.jsonContentType),
     );
     return FbShare.fromJson(_asMap(resp.data));
   }
@@ -791,9 +814,9 @@ class FileBrowserClient {
     final parts = jwt.split('.');
     if (parts.length != 3) return null;
     try {
-      final payload =
-          jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))))
-              as Map<String, dynamic>;
+      final payload = jsonDecode(
+              utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))))
+          as Map<String, dynamic>;
       final exp = payload['exp'];
       if (exp is! num) return null;
       return DateTime.fromMillisecondsSinceEpoch((exp * 1000).toInt());

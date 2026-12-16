@@ -9,6 +9,8 @@ import 'package:filebrowser_mobile/src/transfers/transfer_record.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/transfers/upload_source.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 
 import 'support/fake_local_tree.dart';
 import 'support/mock_adapter.dart';
@@ -26,6 +28,24 @@ class _CountingService extends TransferService {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final active = FileBrowserClient(baseUrl: 'https://s.example')
+    ..adoptToken('new');
+  test('retry rejects a task from another account before replacing headers',
+      () async {
+    final service = TransferService();
+    addTearDown(service.dispose);
+    final task = DownloadTask(
+      url: 'https://other.example/api/resources/download?file=/a',
+      group: 'filebrowser',
+      metaData: 'previous-account',
+      headers: {'Authorization': 'Bearer old'},
+    );
+    final record = TaskTransferRecord(
+        task: task, taskStatus: TaskStatus.failed, progress: 0);
+    await expectLater(service.retry(record, client: active), throwsStateError);
+    expect(task.headers['Authorization'], 'Bearer old');
+  });
   group('sharedDownloadsSubdir', () {
     test('a path under a Downloads root yields the trailing sub-path', () {
       expect(sharedDownloadsSubdir('/storage/emulated/0/Download/Trips/2024'),
@@ -55,7 +75,8 @@ void main() {
   });
 
   group('upload from a content URI', () {
-    test('no stated size is measured and goes to the chunked engine; no '
+    test(
+        'no stated size is measured and goes to the chunked engine; no '
         'grant is released while the app runs', () async {
       final uri = Uri.parse('content://tree/doc/a.jpg');
       final tree = FakeLocalTree(files: {uri: List.filled(5, 1)});
@@ -188,7 +209,7 @@ void main() {
     expect(service.activeCount.value, 4);
     expect(service.current.map((r) => r.filename),
         ['0.mp4', '1.mp4', '4.mp4', '5.mp4', '2.mp4', '3.mp4']);
-    await service.retry(row(3), token: 't');
+    await service.retry(row(3), client: client);
     await Future<void>.delayed(Duration.zero);
     expect(row(3).status, TransferStatus.enqueued);
     service.clearFinished();
@@ -260,7 +281,8 @@ void main() {
   });
 
   group('upload size routing', () {
-    test('a stated size of 0 with a non-empty file is measured and goes to '
+    test(
+        'a stated size of 0 with a non-empty file is measured and goes to '
         'the chunked engine', () async {
       final uri = Uri.parse('content://tree/doc/b.jpg');
       final tree = FakeLocalTree(files: {uri: List.filled(7, 1)});
@@ -348,7 +370,8 @@ void main() {
       expect(task.headers['Authorization'], 'Bearer new');
     });
 
-    test('a content-URI task is measured through LocalTree; its '
+    test(
+        'a content-URI task is measured through LocalTree; its '
         'Content-Disposition stays', () async {
       final uri = Uri.parse('content://tree/doc/a.jpg');
       final tree = FakeLocalTree(files: {uri: List.filled(4, 1)});
@@ -366,17 +389,20 @@ void main() {
 
       expect(task.headers['X-File-Total-Size'], '11');
       expect(task.headers['Authorization'], 'Bearer new');
-      expect(task.headers['Content-Disposition'],
-          'attachment; filename="a.jpg"');
+      expect(
+          task.headers['Content-Disposition'], 'attachment; filename="a.jpg"');
     });
 
-    test('a source that cannot be measured: retry throws, nothing changes '
+    test(
+        'a source that cannot be measured: retry throws, nothing changes '
         'and nothing is enqueued', () async {
       final uri = Uri.parse('content://tree/doc/gone.jpg');
       final tree = FakeLocalTree(); // the file is gone: size() throws
       final task = UriUploadTask(
         fileUri: uri,
         filename: 'gone.jpg',
+        group: 'filebrowser',
+        metaData: 'active',
         url: 'https://s.example/api/resources',
         headers: singlePostHeaders(token: 'old', bytes: 4),
       );
@@ -386,8 +412,13 @@ void main() {
 
       // Reaching the plugin's enqueue would fail differently (no plugin in
       // tests); a LocalTreeException means retry stopped before it.
-      await expectLater(TransferService(localTree: tree)
-          .retry(record, token: 'new'), throwsA(isA<LocalTreeException>()));
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await PreferencesStore.create();
+      await prefs.setTransferOwner('active');
+      await expectLater(
+          TransferService(localTree: tree, prefs: prefs)
+              .retry(record, client: active),
+          throwsA(isA<LocalTreeException>()));
       expect(task.headers, before);
     });
   });
