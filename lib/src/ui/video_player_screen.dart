@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -57,15 +59,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   Future<void> _init() async {
     try {
-      final video =
-          VideoPlayerController.networkUrl(widget.url, httpHeaders: widget.headers);
+      final video = VideoPlayerController.networkUrl(
+        widget.url,
+        httpHeaders: widget.client?.authHeaders ?? widget.headers,
+      );
+      _video = video;
       await video.initialize();
-      if (!mounted) {
-        await video.dispose();
-        return;
-      }
+      if (!mounted) return;
       setState(() {
-        _video = video;
         _chewie = ChewieController(
           videoPlayerController: video,
           autoPlay: true,
@@ -75,7 +76,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         );
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (!mounted) return;
+      unawaited(_video?.dispose());
+      _video = null;
+      setState(() => _error = e.toString());
     }
   }
 
@@ -102,7 +106,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(widget.title, overflow: TextOverflow.ellipsis),
+        title: Text(widget.title,
+            style: const TextStyle(color: Colors.white),
+            overflow: TextOverflow.ellipsis),
         actions: [
           if (widget.resource != null && widget.client != null)
             IconButton(
@@ -125,7 +131,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       ),
       body: Center(
         child: _error != null
-            ? Padding(
+            ? SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -134,12 +140,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70)),
                     const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () {
+                        setState(() => _error = null);
+                        _init();
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: Text(loc.actionRetry),
+                    ),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: () => copyErrorToClipboard(
                         loc.videoCouldNotPlay(_error!),
                         ScaffoldMessenger.of(context),
                       ),
-                      icon: const Icon(Icons.copy, size: 18, color: Colors.white70),
+                      icon: const Icon(Icons.copy,
+                          size: 18, color: Colors.white70),
                       label: Text(loc.actionCopy,
                           style: const TextStyle(color: Colors.white70)),
                     ),

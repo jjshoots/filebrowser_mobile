@@ -322,7 +322,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _openVideo(FbResource item) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => VideoPlayerScreen(
-        url: _client.rawUri(item.path, inline: true),
+        // Quantum 2 rejects inline video downloads. The regular file URL
+        // accepts the player's initial GET and byte ranges for seeking.
+        url: _client.rawDownloadUri(item.path),
         headers: _client.authHeaders,
         title: item.name,
         resource: item,

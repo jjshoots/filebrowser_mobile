@@ -267,6 +267,11 @@ The host activity extends `FlutterFragmentActivity` for `local_auth`.
 
 ## Compatibility
 
+To play a video, you need download permission for its source.
+The player streams the file through the authenticated download endpoint and requests byte ranges when you seek.
+Quantum can record playback as a download.
+If playback fails to start, tap **Retry**.
+
 Quantum 2.0.2 can omit global permissions from the sign-in token.
 The app keeps **Upload files** available when the token omits the create permission.
 The server decides whether to accept each upload.

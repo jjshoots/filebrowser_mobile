@@ -7,6 +7,7 @@ section of this file as the release notes.
 
 ## Unreleased
 
+- Play and seek through videos on Quantum 2 with download permission. Tap **Retry** if playback fails to start.
 - Choose **Remember me** at sign-in or **Stay signed in** when you unlock a saved account.
   Use **Lock** to turn off automatic sign-in.
 - Request the highest supported Android refresh rate at the current resolution when the app gains focus.

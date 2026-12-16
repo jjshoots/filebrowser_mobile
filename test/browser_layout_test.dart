@@ -5,6 +5,7 @@ import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
 import 'package:filebrowser_mobile/src/ui/login_screen.dart';
+import 'package:filebrowser_mobile/src/ui/video_player_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -45,11 +46,16 @@ void main() {
               ]
             : [
                 {'name': 'Rain.txt', 'path': '/Books/Rain.txt', 'size': 24},
+                {
+                  'name': 'Sample + song.mp4',
+                  'path': '/Books/Sample + song.mp4'
+                },
               ],
       });
     });
     final client =
         FileBrowserClient(baseUrl: 'https://demo.example.com', adapter: adapter)
+          ..setSource('files')
           ..adoptToken('tok');
     final user =
         account ?? FbUser(username: 'Sam', canCreate: true, canModify: true);
@@ -84,6 +90,23 @@ void main() {
     await tester.tap(find.byTooltip('List view'));
     await tester.pumpAndSettle();
     expect(find.text('1.5 KB'), findsOneWidget);
+  });
+
+  testWidgets('video requests preserve source and auth without inline mode',
+      (tester) async {
+    await openApp(tester);
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample + song.mp4'));
+    await tester.pumpAndSettle();
+    final video =
+        tester.widget<VideoPlayerScreen>(find.byType(VideoPlayerScreen));
+    expect(video.url.path, '/api/resources/download');
+    expect(video.url.queryParameters, {
+      'source': 'files',
+      'file': '/Books/Sample + song.mp4',
+    });
+    expect(video.headers['Authorization'], 'Bearer tok');
   });
 
   testWidgets('back from links returns to the same folder after changing tabs',
