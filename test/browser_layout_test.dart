@@ -59,9 +59,11 @@ void main() {
         Provider(
             create: (_) => TransferService(), dispose: (_, s) => s.dispose()),
         ChangeNotifierProvider<AuthController>(
-            create: (_) => home is LoginScreen
-                ? _SetupAuth(prefs)
-                : FakeAuth(client, user, prefs)),
+            create: (_) => switch (home) {
+                  LoginScreen() => _SetupAuth(prefs, AuthStage.needsSetup),
+                  LockScreen() => _SetupAuth(prefs, AuthStage.locked),
+                  _ => FakeAuth(client, user, prefs),
+                }),
       ],
       child: l10nWrap(home),
     ));
@@ -180,10 +182,27 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('automatic sign-in needs consent on setup and on existing locks',
+      (tester) async {
+    for (final home in [const LoginScreen(), const LockScreen()]) {
+      await tester.pumpWidget(const SizedBox());
+      await openApp(tester, home: home);
+      final checkbox = find.byType(Checkbox);
+      expect(checkbox, findsOneWidget);
+      expect(tester.widget<Checkbox>(checkbox).value, isFalse);
+      final label = home is LoginScreen ? 'Remember me' : 'Stay signed in';
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(checkbox).value, isTrue);
+    }
+  });
+
   testWidgets('branded sign-in still validates empty credentials',
       (tester) async {
     await openApp(tester, home: const LoginScreen());
     expect(find.text('Ametsuyu Files'), findsOneWidget);
+    await tester.ensureVisible(find.text('Continue'));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Required'), findsNWidgets(3));
@@ -191,8 +210,8 @@ void main() {
 }
 
 class _SetupAuth extends AuthController {
-  _SetupAuth(PreferencesStore prefs) : super(prefs: prefs);
+  _SetupAuth(PreferencesStore prefs, this.stage) : super(prefs: prefs);
 
   @override
-  AuthStage get stage => AuthStage.needsSetup;
+  final AuthStage stage;
 }

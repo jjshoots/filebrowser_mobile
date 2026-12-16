@@ -57,6 +57,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionLock => 'Lock';
 
   @override
+  String get actionSignOut => 'Sign out';
+
+  @override
   String get actionSignOutForget => 'Sign out & forget';
 
   @override
@@ -91,6 +94,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginValidationHttpsOnly => 'Enter an HTTPS server address.';
+
+  @override
+  String get loginRemember => 'Remember me';
+
+  @override
+  String get loginRememberHint =>
+      'Save my login and skip app unlock on this device.';
+
+  @override
+  String get lockStaySignedIn => 'Stay signed in';
+
+  @override
+  String get lockStaySignedInHint =>
+      'Skip app unlock next time I open Ametsuyu Files.';
 
   @override
   String get loginContinue => 'Continue';

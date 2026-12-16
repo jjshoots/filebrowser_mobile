@@ -10,8 +10,13 @@ None. The app has no analytics, no crash reporting, no advertising, and no track
 
 ## Data stored on your device
 
-- **Server address and login credentials** — stored locally in Android's encrypted storage (Android Keystore via `flutter_secure_storage`) so you can sign in again without retyping them. They are sent only to the server you configured, over the connection you configured.
-- **Biometric unlock** — if you enable it, authentication is handled entirely by Android's system biometric prompt. The app never sees, stores, or transmits your fingerprint or face data.
+- **Remembered accounts**. If you select **Remember me**, the app saves your server address, username, password, and session token in Android secure storage.
+  Anyone with access to your unlocked device can then open your files.
+- **App lock**. Choose **Lock** to require a separate unlock on supported devices.
+  Android handles the biometric or device credential prompt. The app never receives your biometric data.
+  To enable automatic sign-in again, select **Stay signed in** and unlock the app.
+- **Temporary sign-in**. If you leave **Remember me** unchecked, the app skips saving your login for future launches.
+  Background transfers can retain authorization headers in local task records. Signing out clears these records.
 - **Preferences** (sort order, view settings) — stored locally.
 - **File previews and cache** — thumbnails and temporary files on your device.
 

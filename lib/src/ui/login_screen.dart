@@ -6,8 +6,7 @@ import '../api/filebrowser_client.dart';
 import '../auth/auth_controller.dart';
 import 'ametsuyu_theme.dart';
 
-/// First-run setup: enter server URL + credentials. After a successful login
-/// they're stored securely and future opens use the biometric lock screen.
+/// Sign in for one session or remember the account on this device.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -21,6 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _user = TextEditingController();
   final _pass = TextEditingController();
   bool _obscure = true;
+  bool _rememberMe = false;
 
   @override
   void dispose() {
@@ -36,6 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
           baseUrl: _url.text,
           username: _user.text,
           password: _pass.text,
+          rememberMe: _rememberMe,
         );
   }
 
@@ -124,7 +125,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         ? loc.loginValidationRequired
                         : null,
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(loc.loginRemember),
+                    subtitle: Text(loc.loginRememberHint),
+                    value: _rememberMe,
+                    onChanged:
+                        busy ? null : (v) => setState(() => _rememberMe = v!),
+                  ),
+                  const SizedBox(height: 12),
                   if (auth.error != null) ...[
                     Text(auth.error!,
                         style: TextStyle(
@@ -154,9 +165,16 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-/// Shown on subsequent launches: a single button to unlock with biometrics.
-class LockScreen extends StatelessWidget {
+/// Saved accounts still require a successful unlock before opting in.
+class LockScreen extends StatefulWidget {
   const LockScreen({super.key});
+
+  @override
+  State<LockScreen> createState() => _LockScreenState();
+}
+
+class _LockScreenState extends State<LockScreen> {
+  bool _staySignedIn = false;
 
   @override
   Widget build(BuildContext context) {
@@ -165,50 +183,64 @@ class LockScreen extends StatelessWidget {
     final busy = auth.stage == AuthStage.busy;
     return Scaffold(
       body: SafeArea(
-          child: Center(
-              child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AmetsuyuAvatar(size: 120),
-            const SizedBox(height: 16),
-            Text(loc.lockTitle,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 24),
-            if (auth.error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Text(auth.error!,
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AmetsuyuAvatar(size: 120),
+                  const SizedBox(height: 16),
+                  Text(loc.lockTitle,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 24),
+                  if (auth.error != null)
+                    Text(auth.error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: CheckboxListTile(
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(loc.lockStaySignedIn),
+                      subtitle: Text(loc.lockStaySignedInHint),
+                      value: _staySignedIn,
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() => _staySignedIn = v!),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => auth.unlockWithBiometrics(
+                              staySignedIn: _staySignedIn),
+                      icon: const Icon(Icons.fingerprint),
+                      label: Text(loc.lockUnlock),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => auth.signOut(forget: true),
+                    child: Text(loc.lockUseDifferentServer),
+                  ),
+                ],
               ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: busy
-                  ? null
-                  : () => context.read<AuthController>().unlockWithBiometrics(),
-              icon: const Icon(Icons.fingerprint),
-              label: Text(loc.lockUnlock),
             ),
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => context.read<AuthController>().signOut(forget: true),
-              child: Text(loc.lockUseDifferentServer),
-            ),
-          ],
+          ),
         ),
-      ))),
+      ),
     );
   }
 }
 
-/// Shown after login when the server exposes several sources and none is
-/// remembered: a simple list to pick the one to browse. The choice is persisted
-/// (see [AuthController.selectSource]) and restored on later launches.
+/// Choose a source if the account has several and no saved selection.
 class SourceSelectScreen extends StatelessWidget {
   const SourceSelectScreen({super.key});
 

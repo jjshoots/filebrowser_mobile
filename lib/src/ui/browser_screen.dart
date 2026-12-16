@@ -1105,6 +1105,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   AppBar _searchBar(FbUser? user) {
+    final saved = context.read<AuthController>().hasSavedLogin;
     final loc = _loc;
     final colors = Theme.of(context).colorScheme;
     return AppBar(
@@ -1155,12 +1156,17 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   loc.browserMenuDownloadFolder
                 ),
                 ('refresh', Icons.refresh, loc.browserRefreshTooltip),
+                if (saved)
+                  (
+                    'lock',
+                    Icons.lock_outline,
+                    loc.lockWithUser(user?.username ?? '')
+                  ),
                 (
-                  'lock',
-                  Icons.lock_outline,
-                  loc.lockWithUser(user?.username ?? '')
+                  'forget',
+                  Icons.logout,
+                  saved ? loc.actionSignOutForget : loc.actionSignOut
                 ),
-                ('forget', Icons.logout, loc.actionSignOutForget),
               ])
                 PopupMenuItem(
                   value: value,

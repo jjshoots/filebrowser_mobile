@@ -17,7 +17,13 @@ These screenshots show the Flutter interface with sample files.
 
 1. [Build the Android app](#build-and-run). You can install it alongside the community app because it uses a separate application ID, `net.ametsuyu.files`.
 2. Enter your server's HTTPS address, username, and password. Each app keeps its own sign-in and preferences.
-3. If your account has multiple sources, select the one you want to browse.
+3. On a trusted device, select **Remember me** to open your files automatically on later launches.
+   Leave it unchecked to sign in for one session.
+4. If your account has multiple sources, select the one you want to browse.
+
+If you saved your account in an earlier version, select **Stay signed in** on the lock screen and tap **Unlock**.
+To require an unlock again, open the account menu and choose **Lock**.
+To erase the saved account, choose **Sign out & forget**.
 
 Use **Search files** to search the current folder. Switch between **List view** and **Grid view** to change the layout.
 The app remembers the layout and sort order. Touch and hold an item to select multiple files.
@@ -33,19 +39,11 @@ The client retains the [Apache 2.0 license](LICENSE). See the [privacy policy](P
 
 ## Features
 
-- **Login**
-  - **Direct login behind a biometric gate** — credentials live in the Android
-    Keystore / EncryptedSharedPreferences (`flutter_secure_storage`) and unlock
-    with fingerprint/face or device PIN (`local_auth`). After unlock the app
-    logs in directly via `POST /api/auth/login` (no WebView, no captcha) and
-    holds a Bearer JWT.
-  - **Token keep-alive** — the cached JWT is refreshed via `POST /api/auth/renew`
-    before it expires and on a 401 (one renew + replay per request), so day-to-day
-    use never re-prompts. An unrecoverable session simply re-runs the direct login
-    from the stored credentials.
-- **Multi-source** — quantum exposes one or more named sources. A single source
-  is auto-selected; with several, a source picker is shown and the choice is
-  remembered. Every path-scoped request carries the current `source`.
+- **Sign-in**. Remembered accounts reuse a valid token or sign in again with securely stored credentials.
+  A temporary session requires a fresh sign-in after the app process stops.
+- **Multiple sources**. The app opens a single source automatically. For multiple sources, it remembers the selection with your saved account.
+- **Display refresh rate**. The app requests the highest rate available at the current resolution when its window gains focus.
+  Android manages the actual refresh rate and power limits.
 - **Browse**
   - Directory listing with **breadcrumb** navigation.
   - **Persisted sort** by name / size / date (client-side, natural order),

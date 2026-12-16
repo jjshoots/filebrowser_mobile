@@ -190,6 +190,12 @@ abstract class AppLocalizations {
   /// **'Lock'**
   String get actionLock;
 
+  /// End a temporary sign-in
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out'**
+  String get actionSignOut;
+
   /// Sign out and erase stored credentials
   ///
   /// In en, this message translates to:
@@ -261,6 +267,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter an HTTPS server address.'**
   String get loginValidationHttpsOnly;
+
+  /// Save the account and sign in automatically
+  ///
+  /// In en, this message translates to:
+  /// **'Remember me'**
+  String get loginRemember;
+
+  /// How the app handles a remembered account
+  ///
+  /// In en, this message translates to:
+  /// **'Save my login and skip app unlock on this device.'**
+  String get loginRememberHint;
+
+  /// Enable automatic sign-in after unlocking
+  ///
+  /// In en, this message translates to:
+  /// **'Stay signed in'**
+  String get lockStaySignedIn;
+
+  /// Effect of enabling automatic sign-in for a saved account
+  ///
+  /// In en, this message translates to:
+  /// **'Skip app unlock next time I open Ametsuyu Files.'**
+  String get lockStaySignedInHint;
 
   /// Login submit button
   ///

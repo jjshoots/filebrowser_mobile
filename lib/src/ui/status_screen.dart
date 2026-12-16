@@ -216,6 +216,11 @@ class _StatusScreenState extends State<StatusScreen> {
   Widget _actions(BuildContext context) {
     final loc = AppLocalizations.of(context);
     final auth = context.read<AuthController>();
+    void exitAccount({required bool forget}) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      auth.signOut(forget: forget);
+    }
+
     return Column(
       children: [
         OutlinedButton.icon(
@@ -226,20 +231,22 @@ class _StatusScreenState extends State<StatusScreen> {
           label: Text(loc.statusManageSharedLinks),
         ),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: () => auth.signOut(),
-          icon: const Icon(Icons.lock_outline),
-          label: Text(widget.user != null
-              ? loc.lockWithUser(widget.user!.username)
-              : loc.actionLock),
-        ),
+        if (auth.hasSavedLogin)
+          OutlinedButton.icon(
+            onPressed: () => exitAccount(forget: false),
+            icon: const Icon(Icons.lock_outline),
+            label: Text(widget.user != null
+                ? loc.lockWithUser(widget.user!.username)
+                : loc.actionLock),
+          ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
               foregroundColor: Theme.of(context).colorScheme.error),
-          onPressed: () => auth.signOut(forget: true),
+          onPressed: () => exitAccount(forget: true),
           icon: const Icon(Icons.logout),
-          label: Text(loc.actionSignOutForget),
+          label: Text(
+              auth.hasSavedLogin ? loc.actionSignOutForget : loc.actionSignOut),
         ),
       ],
     );

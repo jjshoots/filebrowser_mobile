@@ -1,10 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Persists the server URL and login credentials in platform-backed secure
-/// storage. On Android this is backed by the Keystore + EncryptedSharedPreferences.
-///
-/// We store the long-lived *credentials* (not the short-lived 2h JWT) so that a
-/// biometric unlock can always mint a fresh token via `/api/auth/login`.
+/// Keeps remembered sign-in details and the unlock choice in secure storage.
 class SecureStore {
   SecureStore([FlutterSecureStorage? storage])
       // Since v10 the Android backend encrypts with its own ciphers by default
@@ -18,6 +14,15 @@ class SecureStore {
   static const _kUsername = 'fb_username';
   static const _kPassword = 'fb_password';
   static const _kJwt = 'fb_jwt';
+  static const _kAutomatic = 'fb_auto_sign_in';
+
+  // Accounts saved before this option existed still require device unlock.
+  Future<bool> get automaticSignIn async =>
+      await _storage.read(key: _kAutomatic) == 'true';
+
+  Future<void> setAutomaticSignIn(bool enabled) => enabled
+      ? _storage.write(key: _kAutomatic, value: 'true')
+      : _storage.delete(key: _kAutomatic);
 
   Future<bool> get hasCredentials async {
     final values = await _storage.readAll();

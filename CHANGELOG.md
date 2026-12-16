@@ -7,6 +7,10 @@ section of this file as the release notes.
 
 ## Unreleased
 
+- Choose **Remember me** at sign-in or **Stay signed in** when you unlock a saved account.
+  Use **Lock** to turn off automatic sign-in.
+- Request the highest supported Android refresh rate at the current resolution when the app gains focus.
+
 - Install Ametsuyu Files alongside the community Android app with a separate icon, sign-in, and preferences.
 - Browse files in a list or grid with light and dark Material 3 Expressive themes.
 - Search the current folder, switch between files, transfers, and shared links, and keep your place in the folder.
