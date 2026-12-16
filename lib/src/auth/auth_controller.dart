@@ -101,7 +101,7 @@ class AuthController extends ChangeNotifier {
       final supported = await _localAuth.isDeviceSupported();
       if (supported) {
         final ok = await _localAuth.authenticate(
-          localizedReason: 'Unlock File Browser',
+          localizedReason: 'Unlock Ametsuyu Files',
           options: const AuthenticationOptions(
             stickyAuth: true,
             biometricOnly: false, // allow device PIN/pattern fallback
@@ -239,7 +239,7 @@ class AuthController extends ChangeNotifier {
     final decoded = FileBrowserClient.userFromToken(jwt);
     _user = FbUser(
       username: username,
-      canCreate: decoded.canCreate,
+      canCreate: decoded.createPermission,
       canModify: decoded.canModify,
     );
   }

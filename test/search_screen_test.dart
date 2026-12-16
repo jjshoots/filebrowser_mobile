@@ -12,8 +12,13 @@ import 'support/mock_adapter.dart';
 String _b64(Map<String, dynamic> m) =>
     base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
 
-String _jwt(int expEpoch) =>
-    '${_b64({'alg': 'HS256'})}.${_b64({'exp': expEpoch, 'user': {'username': 'u', 'perm': {'create': true, 'modify': true}}})}.sig';
+String _jwt(int expEpoch) => '${_b64({'alg': 'HS256'})}.${_b64({
+          'exp': expEpoch,
+          'user': {
+            'username': 'u',
+            'perm': {'create': true, 'modify': true}
+          }
+        })}.sig';
 
 void main() {
   group('resolveSearchPath (relative hit + searched root -> absolute)', () {
@@ -27,8 +32,8 @@ void main() {
     });
 
     test('nested scope: hit is joined onto the search root', () {
-      expect(resolveSearchPath('/photos', 'sub/img.jpg'),
-          '/photos/sub/img.jpg');
+      expect(
+          resolveSearchPath('/photos', 'sub/img.jpg'), '/photos/sub/img.jpg');
     });
 
     test('deeper nested scope', () {
@@ -51,36 +56,35 @@ void main() {
     test('unicode and spaces are preserved verbatim', () {
       expect(resolveSearchPath('/Mes Photos', 'été/plage.jpg'),
           '/Mes Photos/été/plage.jpg');
-      expect(resolveSearchPath('/', 'résumé final.pdf'),
-          '/résumé final.pdf');
+      expect(resolveSearchPath('/', 'résumé final.pdf'), '/résumé final.pdf');
     });
   });
 
-  group('classifySearchResult (dir vs media vs other)', () {
-    SearchTargetKind kind(String path, {bool dir = false}) =>
-        classifySearchResult(FbSearchResult(path: path, isDir: dir));
+  group('search results use browser file types', () {
+    ResourceActivation kind(String path, {bool dir = false}) =>
+        searchResource(FbSearchResult(path: path, isDir: dir)).activation;
 
     test('directories classify first, regardless of name', () {
-      expect(kind('photos/holiday', dir: true), SearchTargetKind.directory);
+      expect(kind('photos/holiday', dir: true), ResourceActivation.openFolder);
       // even a dir whose name looks like an image extension
-      expect(kind('weird.jpg', dir: true), SearchTargetKind.directory);
+      expect(kind('weird.jpg', dir: true), ResourceActivation.openFolder);
     });
 
     test('image extensions -> image', () {
-      expect(kind('a/b/pic.JPG'), SearchTargetKind.image);
-      expect(kind('icon.png'), SearchTargetKind.image);
-      expect(kind('photo.heic'), SearchTargetKind.image);
+      expect(kind('a/b/pic.JPG'), ResourceActivation.viewImage);
+      expect(kind('icon.png'), ResourceActivation.viewImage);
+      expect(kind('photo.heic'), ResourceActivation.viewImage);
     });
 
     test('video extensions -> video', () {
-      expect(kind('clip.mp4'), SearchTargetKind.video);
-      expect(kind('movie.MKV'), SearchTargetKind.video);
+      expect(kind('clip.mp4'), ResourceActivation.playVideo);
+      expect(kind('movie.MKV'), ResourceActivation.playVideo);
     });
 
-    test('anything else -> other', () {
-      expect(kind('notes.txt'), SearchTargetKind.other);
-      expect(kind('archive.zip'), SearchTargetKind.other);
-      expect(kind('no_extension'), SearchTargetKind.other);
+    test('text and other file types keep their browser actions', () {
+      expect(kind('notes.txt'), ResourceActivation.viewText);
+      expect(kind('archive.zip'), ResourceActivation.openExternally);
+      expect(kind('no_extension'), ResourceActivation.openExternally);
     });
   });
 
@@ -93,8 +97,8 @@ void main() {
       ..adoptToken(_jwt(DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
 
     Future<void> pumpScreen(WidgetTester tester, FileBrowserClient client) {
-      return tester.pumpWidget(
-          l10nWrap(SearchScreen(client: client, root: '/')));
+      return tester
+          .pumpWidget(l10nWrap(SearchScreen(client: client, root: '/')));
     }
 
     testWidgets('clear (X) affordance tracks live text without debounce lag',
@@ -121,7 +125,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     });
 
-    testWidgets('manual submit cancels the pending debounce (no duplicate call)',
+    testWidgets(
+        'manual submit cancels the pending debounce (no duplicate call)',
         (tester) async {
       final adapter = searchAdapter();
       await pumpScreen(tester, clientFor(adapter));
@@ -142,7 +147,8 @@ void main() {
           reason: 'submit should fire once; the stale timer must be cancelled');
     });
 
-    testWidgets('a too-short query never hits the server and prompts to keep typing',
+    testWidgets(
+        'a too-short query never hits the server and prompts to keep typing',
         (tester) async {
       final adapter = searchAdapter();
       await pumpScreen(tester, clientFor(adapter));

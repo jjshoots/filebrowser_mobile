@@ -1,28 +1,23 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../api/models.dart';
+import 'ametsuyu_theme.dart';
 import 'error_display.dart';
+import 'resource_view.dart';
 
-/// What a tapped search hit resolves to. Drives the browser's dispatch
-/// (navigate / open viewer / show actions) without the search screen needing to
-/// know about any of those flows.
-enum SearchTargetKind { directory, image, video, other }
-
-/// Classifies a raw search hit by reusing [FbResource]'s extension heuristics
-/// (folders win first). PURE — unit-tested in `search_screen_test.dart`.
-SearchTargetKind classifySearchResult(FbSearchResult r) {
-  if (r.isDir) return SearchTargetKind.directory;
-  final probe = FbResource(path: r.path, name: r.name, size: 0, isDir: false);
-  if (probe.isImage) return SearchTargetKind.image;
-  if (probe.isVideo) return SearchTargetKind.video;
-  return SearchTargetKind.other;
-}
+/// Use the same file types and thumbnails as the folder browser.
+FbResource searchResource(FbSearchResult hit) => FbResource(
+      path: resolveSearchPath('/', hit.path),
+      name: hit.name,
+      size: 0,
+      isDir: hit.isDir,
+    );
 
 /// Resolves a server search hit (whose [relative] path is relative to the
 /// source root, with no leading slash, e.g. `Documents/beta.md`, or `dir/` for
@@ -58,7 +53,15 @@ typedef SearchPick = ({String path, bool isDir});
 /// into folders or open files via its existing flows. Empty-query / no-results /
 /// error (copyable) states are all handled.
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key, required this.client, required this.root});
+  const SearchScreen({
+    super.key,
+    required this.client,
+    required this.root,
+    this.folderItems = const [],
+  });
+
+  /// Files the browser already lists in [root].
+  final List<FbResource> folderItems;
 
   final FileBrowserClient client;
 
@@ -85,7 +88,8 @@ class _SearchScreenState extends State<SearchScreen> {
   String _query = '';
   bool _loading = false;
   String? _error;
-  List<FbSearchResult> _results = const [];
+  bool _folderOnly = false;
+  List<FbResource> _results = const [];
 
   static const _debounceDelay = Duration(milliseconds: 350);
 
@@ -115,9 +119,11 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _run(String raw) async {
+    final id = ++_requestId;
     final query = raw.trim();
     setState(() {
       _query = query;
+      _folderOnly = false;
       _error = null;
     });
     if (query.length < _minQueryLen) {
@@ -129,29 +135,32 @@ class _SearchScreenState extends State<SearchScreen> {
       });
       return;
     }
-    final id = ++_requestId;
     setState(() => _loading = true);
     try {
       final hits = await widget.client.search(widget.root, query);
       if (!mounted || id != _requestId) return;
       setState(() {
         _loading = false;
-        _results = hits;
+        _results = hits.map(searchResource).toList();
       });
     } catch (e) {
       if (!mounted || id != _requestId) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        // Quantum 2 can reject the search format that older servers use.
+        if (e is DioException &&
+            e.response?.statusCode == 400 &&
+            widget.folderItems.isNotEmpty) {
+          final term = query.toLowerCase();
+          _folderOnly = true;
+          _results = widget.folderItems
+              .where((item) => item.name.toLowerCase().contains(term))
+              .toList();
+        } else {
+          _error = e.toString();
+        }
       });
     }
-  }
-
-  void _pick(FbSearchResult hit) {
-    // Quantum returns hit paths relative to the source root, so resolve from `/`
-    // rather than the searched directory.
-    final abs = resolveSearchPath('/', hit.path);
-    Navigator.of(context).pop<SearchPick>((path: abs, isDir: hit.isDir));
   }
 
   @override
@@ -162,12 +171,22 @@ class _SearchScreenState extends State<SearchScreen> {
         : p.posix.basename(widget.root);
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 80,
+        titleSpacing: 0,
+        actions: const [SizedBox(width: 16)],
         title: TextField(
           controller: _controller,
           autofocus: true,
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            border: InputBorder.none,
+            filled: true,
+            fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(32),
+                borderSide: BorderSide.none),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(32),
+                borderSide: BorderSide.none),
             hintText: loc.searchHint(rootLabel),
             suffixIcon: _liveText.isEmpty
                 ? null
@@ -205,18 +224,42 @@ class _SearchScreenState extends State<SearchScreen> {
               ? loc.searchTypeToSearch
               : loc.searchKeepTyping(_minQueryLen));
     }
-    if (_results.isEmpty) {
-      return _Hint(icon: Icons.search_off, text: loc.searchNoResults(_query));
-    }
-    return ListView.separated(
-      itemCount: _results.length,
-      separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (_, i) => _ResultTile(
-        result: _results[i],
-        absolutePath: resolveSearchPath('/', _results[i].path),
-        client: widget.client,
-        onTap: () => _pick(_results[i]),
-      ),
+    return CustomScrollView(
+      slivers: [
+        if (_folderOnly)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Text(loc.searchFolderOnly,
+                  style: Theme.of(context).textTheme.bodyMedium),
+            ),
+          ),
+        if (_results.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: EmptyState(
+                  icon: Icons.search_off, title: loc.searchNoResults(_query)),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            sliver: SliverList.separated(
+              itemCount: _results.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 4),
+              itemBuilder: (_, i) {
+                final item = _results[i];
+                return _ResultTile(
+                  result: item,
+                  client: widget.client,
+                  onTap: () => Navigator.of(context)
+                      .pop<SearchPick>((path: item.path, isDir: item.isDir)),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }
@@ -225,73 +268,30 @@ class _SearchScreenState extends State<SearchScreen> {
 class _ResultTile extends StatelessWidget {
   const _ResultTile({
     required this.result,
-    required this.absolutePath,
     required this.client,
     required this.onTap,
   });
 
-  final FbSearchResult result;
-  final String absolutePath;
+  final FbResource result;
   final FileBrowserClient client;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final parent = p.posix.dirname(absolutePath);
-    final kind = classifySearchResult(result);
-    return ListTile(
-      leading: _leading(context, kind),
-      title: Text(result.name, overflow: TextOverflow.ellipsis),
-      subtitle: Text(parent, overflow: TextOverflow.ellipsis),
-      onTap: onTap,
-    );
-  }
-
-  Widget _leading(BuildContext context, SearchTargetKind kind) {
-    if (kind == SearchTargetKind.image || kind == SearchTargetKind.video) {
-      final surface = Theme.of(context).colorScheme.surfaceContainerHighest;
-      return SizedBox(
-        width: 44,
-        height: 44,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              CachedNetworkImage(
-                imageUrl: client.previewUri(absolutePath).toString(),
-                httpHeaders: client.authHeaders,
-                fit: BoxFit.cover,
-                placeholder: (_, __) => Container(color: surface),
-                errorWidget: (_, __, ___) => Container(
-                  color: surface,
-                  child: Icon(
-                      kind == SearchTargetKind.video
-                          ? Icons.movie
-                          : Icons.broken_image,
-                      size: 20,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant),
-                ),
-              ),
-              if (kind == SearchTargetKind.video)
-                const Center(
-                  // Dark scrim disc keeps the glyph visible over light frames.
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                        color: Colors.black38, shape: BoxShape.circle),
-                    child: Icon(Icons.play_circle_fill,
-                        color: Colors.white, size: 20),
-                  ),
-                ),
-            ],
-          ),
+    final parent = p.posix.dirname(result.path);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox.square(
+              dimension: 44, child: FilePreview(item: result, client: client)),
         ),
-      );
-    }
-    return Icon(switch (kind) {
-      SearchTargetKind.directory => Icons.folder,
-      _ => Icons.insert_drive_file,
-    });
+        title: Text(result.name, overflow: TextOverflow.ellipsis),
+        subtitle: Text(parent, overflow: TextOverflow.ellipsis),
+        onTap: onTap,
+      ),
+    );
   }
 }
 
@@ -301,17 +301,8 @@ class _Hint extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) {
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 48, color: muted),
-          const SizedBox(height: 12),
-          Text(text, style: TextStyle(color: muted)),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Center(
+        child:
+            SingleChildScrollView(child: EmptyState(icon: icon, title: text)),
+      );
 }

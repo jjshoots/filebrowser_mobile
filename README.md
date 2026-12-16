@@ -1,34 +1,35 @@
-# Filebrowser Quantum Android app — Flutter client for your self-hosted file server
+# Ametsuyu Files
 
-[![CI](https://github.com/jjshoots/filebrowser_mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/jjshoots/filebrowser_mobile/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/jjshoots/filebrowser_mobile)](https://github.com/jjshoots/filebrowser_mobile/releases/latest)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-
-An Android app for [Filebrowser Quantum](https://github.com/gtsteffaniak/filebrowser) —
-the self-hosted file browser / file manager for your own server or NAS. It pairs
-biometric-gated direct login with a full file-management UI: browse across one
-or more **sources**, multiselect batch operations, move/copy with conflict
-handling, search, share links, server status, background uploads/downloads,
-share-into-app, and open-with hand-off.
-
-Built and tested with **Flutter 3.44.4 / Dart 3.12** (`flutter analyze` is
-clean and the test suite is green).
-
-## Install
-
-Grab the APK from the [latest release](https://github.com/jjshoots/filebrowser_mobile/releases/latest)
-and sideload it, or build from source (see [Build & run](#build--run)). You
-need a running [Filebrowser Quantum](https://github.com/gtsteffaniak/filebrowser)
-server to connect to.
-
-## Screenshots
+Browse your [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) server on Android.
+Ametsuyu Files adapts the [community Flutter client](https://github.com/jjshoots/filebrowser_mobile)
+with a Material 3 Expressive interface and light and dark themes.
 
 <p align="center">
-  <img src="docs/screenshots/browser.png" width="24%" alt="Directory browser showing folders and files on a Filebrowser Quantum server"/>
-  <img src="docs/screenshots/gallery.png" width="24%" alt="Photo grid with image thumbnails and breadcrumb navigation"/>
-  <img src="docs/screenshots/viewer.png" width="24%" alt="Zoomable in-app image viewer streaming a photo from the server"/>
-  <img src="docs/screenshots/details.png" width="24%" alt="File details sheet with path, size, modified time, type, and on-demand checksum"/>
+  <img src="docs/screenshots/connect.png" width="24%" alt="Sign in to your server with Ametsuyu Files"/>
+  <img src="docs/screenshots/browser.png" width="24%" alt="Browse folders, file sizes, and dates in list view"/>
+  <img src="docs/screenshots/gallery.png" width="24%" alt="Preview photos in the dark theme grid"/>
+  <img src="docs/screenshots/selection.png" width="24%" alt="Select two folders and use the action bar"/>
 </p>
+
+These screenshots show the Flutter interface with sample files.
+
+## Get started
+
+1. [Build the Android app](#build-and-run). You can install it alongside the community app because it uses a separate application ID, `net.ametsuyu.files`.
+2. Enter your server's HTTPS address, username, and password. Each app keeps its own sign-in and preferences.
+3. If your account has multiple sources, select the one you want to browse.
+
+Use **Search files** to search the current folder. Switch between **List view** and **Grid view** to change the layout.
+The app remembers the layout and sort order. Touch and hold an item to select multiple files.
+Open **Transfers** or **Links** to check progress or manage shared links without losing your place.
+
+## Design and attribution
+
+The launcher icon adapts the [Ametsuyu Flippost mascot](https://github.com/adacch1/ametsuyu-flippost/blob/7fad4a99be51bd5515e8a18601b1747b64e312f2/docs/assets/flippost-logo.png)
+with a blue folder clip. See the [Flippost license](assets/Flippost-LICENSE.txt) and [Google Sans Flex license](assets/fonts/OFL.txt).
+To regenerate Android icons from `assets/ametsuyu-files.png`, install FFmpeg and run `bash tool/brand/render.sh`.
+
+The client retains the [Apache 2.0 license](LICENSE). See the [privacy policy](PRIVACY.md) for details about local storage.
 
 ## Features
 
@@ -150,7 +151,9 @@ lib/
       chunked_upload_task.dart   # resumable chunked uploads (ChunkReader)
     ui/
       login_screen.dart          # first-run setup, biometric lock, SourceSelectScreen
-      browser_screen.dart        # directory browser
+      ametsuyu_theme.dart        # light and dark themes, avatar, and empty states
+      browser_screen.dart        # folder navigation and selection
+      resource_view.dart         # file lists, grids, and previews
       breadcrumbs.dart           # path breadcrumb bar
       selection_controller.dart  # multiselect state
       batch_ops.dart             # batch copy/move/delete/download
@@ -190,19 +193,20 @@ lib/
 | `receive_sharing_intent`  | Share-into-app (SEND / SEND_MULTIPLE)                 |
 | `path` / `path_provider`  | Path utilities + app directories                      |
 
-## Build & run
+## Build and run
+
+Use Flutter 3.44.4 with Dart 3.12 and the Android SDK.
+To run the app on an Android device or emulator, connect the device and run these commands.
 
 ```bash
-export PATH="$HOME/flutter/bin:$PATH"
 flutter pub get
 flutter analyze
 flutter test
-flutter run            # on a connected device/emulator
-flutter build apk      # release APK in build/app/outputs/flutter-apk/
+flutter run
 ```
 
-The native `android/` project is committed and already configured (see below);
-no `flutter create` step is required.
+To build an APK for local testing, run `flutter build apk --debug`.
+Flutter writes the file to `build/app/outputs/flutter-apk/app-debug.apk`.
 
 ## Development & testing
 
@@ -238,7 +242,7 @@ when flutter isn't already resolvable):
 - **Localization** (`gen_l10n`): all user-facing strings live in
   `lib/l10n/app_en.arb`; `flutter pub get` / `flutter gen-l10n` generates
   `lib/l10n/app_localizations*.dart` (config in `l10n.yaml`). To add a locale,
-  copy `app_en.arb` → `app_<locale>.arb` (e.g. `app_de.arb`), translate the
+  copy `app_en.arb` → `app_<locale>.arb` (for example, `app_de.arb`), translate the
   values (keep the keys and `{placeholders}`), and re-run `flutter gen-l10n` —
   the new locale is picked up automatically via
   `AppLocalizations.supportedLocales`. Widget tests wrap screens with
@@ -260,8 +264,18 @@ when flutter isn't already resolvable):
   device-to-device transfer are likewise disabled (`allowBackup="false"` +
   data-extraction rules), since app storage holds Keystore-wrapped credentials.
 
-`local_auth` requires the host Activity to extend `FlutterFragmentActivity`, and
-`minSdkVersion` is set to 23+ for biometrics — both are already configured.
+The Android app targets devices that run Android 7.0 (API level 24) or later.
+The host activity extends `FlutterFragmentActivity` for `local_auth`.
+
+## Compatibility
+
+Quantum 2.0.2 can omit global permissions from the sign-in token.
+The app keeps **Upload files** available when the token omits the create permission.
+The server decides whether to accept each upload.
+Without a modify permission in the token, the client disables actions such as rename, move, and delete.
+
+If the server rejects a search with HTTP 400, the app filters names in the open folder.
+This fallback excludes subfolders. The search screen indicates when it limits results to the open folder.
 
 ## Known device-only caveats
 
@@ -276,12 +290,11 @@ when flutter isn't already resolvable):
   `LocalTreeChannel`, Kotlin), not `dart:io`, so no storage permission is
   needed. The folder grant is persisted, so background uploads survive the
   app being closed; grants are released at the next cold start with an empty
-  upload queue, and at sign-out. Hidden entries (name starts with `.`, e.g.
+  upload queue, and at sign-out. Hidden entries (name starts with `.`, such as
   trashed photos) are skipped. This native code is not unit-tested; check it
   on a device.
 - **Downloads / save location** rely on Android SAF and scoped storage; the
   exact destination depends on the folder you grant, and behaviour varies by
   Android version.
 - **Share-into-app and open-with** depend on the device's installed apps and
-  Android intent routing; these flows are verified on a physical device, not in
-  the widget tests.
+  Android intent routing. Test both flows on your device.

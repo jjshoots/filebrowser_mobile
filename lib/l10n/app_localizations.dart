@@ -97,7 +97,7 @@ abstract class AppLocalizations {
   /// Application title (task switcher / window title)
   ///
   /// In en, this message translates to:
-  /// **'File Browser'**
+  /// **'Ametsuyu Files'**
   String get appTitle;
 
   /// Generic dialog dismiss / abort button
@@ -220,10 +220,10 @@ abstract class AppLocalizations {
   /// **'Continue'**
   String get actionContinue;
 
-  /// Login screen app bar title
+  /// Sign-in instructions
   ///
   /// In en, this message translates to:
-  /// **'Connect to File Browser'**
+  /// **'Sign in to your FileBrowser Quantum server.'**
   String get loginTitle;
 
   /// Label of the server URL field
@@ -259,7 +259,7 @@ abstract class AppLocalizations {
   /// Validator message when the server URL is not https
   ///
   /// In en, this message translates to:
-  /// **'Use https:// — insecure http:// is not allowed'**
+  /// **'Enter an HTTPS server address.'**
   String get loginValidationHttpsOnly;
 
   /// Login submit button
@@ -283,7 +283,7 @@ abstract class AppLocalizations {
   /// Lock screen headline
   ///
   /// In en, this message translates to:
-  /// **'File Browser is locked'**
+  /// **'Ametsuyu Files is locked'**
   String get lockTitle;
 
   /// Biometric unlock button
@@ -315,6 +315,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Files'**
   String get breadcrumbsRoot;
+
+  /// Title of the root folder
+  ///
+  /// In en, this message translates to:
+  /// **'My files'**
+  String get myFiles;
+
+  /// Open search for the current folder
+  ///
+  /// In en, this message translates to:
+  /// **'Search files'**
+  String get searchFiles;
+
+  /// Show files as a list
+  ///
+  /// In en, this message translates to:
+  /// **'List view'**
+  String get listView;
+
+  /// Show files as a grid
+  ///
+  /// In en, this message translates to:
+  /// **'Grid view'**
+  String get gridView;
+
+  /// Shared links tab
+  ///
+  /// In en, this message translates to:
+  /// **'Links'**
+  String get linksTab;
+
+  /// Open the actions for a single file or folder
+  ///
+  /// In en, this message translates to:
+  /// **'Actions for {name}'**
+  String itemActions(String name);
+
+  /// Next step in a writable folder
+  ///
+  /// In en, this message translates to:
+  /// **'Tap + to upload files or create a folder.'**
+  String get emptyFolderHint;
 
   /// Tooltip: navigate to the parent directory
   ///
@@ -857,6 +899,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clear'**
   String get searchClearTooltip;
+
+  /// The app can filter the open folder but cannot search subfolders.
+  ///
+  /// In en, this message translates to:
+  /// **'Server search unavailable. Showing matches in this folder only.'**
+  String get searchFolderOnly;
 
   /// Search empty-query hint
   ///

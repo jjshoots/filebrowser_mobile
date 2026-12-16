@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The release workflow
 version in `pubspec.yaml` is bumped on `main`, and uses the matching `## x.y.z`
 section of this file as the release notes.
 
+## Unreleased
+
+- Install Ametsuyu Files alongside the community Android app with a separate icon, sign-in, and preferences.
+- Browse files in a list or grid with light and dark Material 3 Expressive themes.
+- Search the current folder, switch between files, transfers, and shared links, and keep your place in the folder.
+- Touch and hold a file to select it. Use the action bar to work with multiple items.
+- Keep uploads available when Quantum omits the create permission from the sign-in token.
+- If the server rejects a search with HTTP 400, filter names in the open folder.
+
 ## 0.4.1
 
 - Fix: "Upload folder" said "No files found" for a folder of photos. The

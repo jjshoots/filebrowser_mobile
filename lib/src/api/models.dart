@@ -231,26 +231,30 @@ class FbResource {
 
 /// Minimal view of the authenticated user.
 ///
-/// The session JWT carries permissions but not the username (its payload holds
-/// a `Permissions` object and the user id under `belongsTo`), so the username is
-/// supplied separately from the login form.
+/// The login form supplies the username. Quantum 2 can omit global permissions.
 class FbUser {
-  FbUser({required this.username, required this.canCreate, required this.canModify});
+  FbUser({
+    required this.username,
+    required bool? canCreate,
+    required this.canModify,
+  }) : createPermission = canCreate;
 
   final String username;
-  final bool canCreate;
+
+  /// The browser hides upload only for an explicit denial. An absent claim
+  /// doesn't grant permission to any operation.
+  final bool? createPermission;
+  bool get canCreate => createPermission ?? false;
   final bool canModify;
 
-  /// Builds a user from the decoded JWT [claims]. The session token exposes a
-  /// top-level `Permissions` map (`create`/`modify`/…); [username] comes from
-  /// the credentials used to log in.
+  /// Reads global permissions when the session token includes them.
   factory FbUser.fromClaims(Map<String, dynamic> claims, {String username = ''}) {
     final perm = (claims['Permissions'] as Map<String, dynamic>?) ??
         (claims['permissions'] as Map<String, dynamic>?) ??
         const {};
     return FbUser(
       username: username,
-      canCreate: (perm['create'] ?? false) as bool,
+      canCreate: perm['create'] as bool?,
       canModify: (perm['modify'] ?? false) as bool,
     );
   }

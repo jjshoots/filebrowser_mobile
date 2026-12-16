@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../auth/auth_controller.dart';
+import 'ametsuyu_theme.dart';
 
 /// First-run setup: enter server URL + credentials. After a successful login
 /// they're stored securely and future opens use the biometric lock screen.
@@ -45,8 +46,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final busy = auth.stage == AuthStage.busy;
 
     return Scaffold(
-      appBar: AppBar(title: Text(loc.loginTitle)),
-      body: Center(
+      body: SafeArea(
+          child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
@@ -56,12 +57,26 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const AmetsuyuAvatar(size: 112),
+                  const SizedBox(height: 20),
+                  Text(loc.appTitle,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineLarge),
+                  const SizedBox(height: 6),
+                  Text(loc.loginTitle,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
+                  const SizedBox(height: 32),
                   TextFormField(
                     controller: _url,
                     decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.dns_outlined),
                       labelText: loc.loginServerUrlLabel,
                       hintText: loc.loginServerUrlHint,
                     ),
+                    textInputAction: TextInputAction.next,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     validator: (v) {
@@ -77,8 +92,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _user,
-                    decoration:
-                        InputDecoration(labelText: loc.loginUsernameLabel),
+                    textInputAction: TextInputAction.next,
+                    autofillHints: const [AutofillHints.username],
+                    decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.person_outline_rounded),
+                        labelText: loc.loginUsernameLabel),
                     autocorrect: false,
                     validator: (v) => (v == null || v.trim().isEmpty)
                         ? loc.loginValidationRequired
@@ -88,7 +106,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextFormField(
                     controller: _pass,
                     obscureText: _obscure,
+                    autofillHints: const [AutofillHints.password],
+                    onFieldSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.lock_outline_rounded),
                       labelText: loc.loginPasswordLabel,
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -106,7 +127,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 24),
                   if (auth.error != null) ...[
                     Text(auth.error!,
-                        style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
                     const SizedBox(height: 12),
                   ],
                   SizedBox(
@@ -127,7 +149,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
@@ -142,25 +164,32 @@ class LockScreen extends StatelessWidget {
     final auth = context.watch<AuthController>();
     final busy = auth.stage == AuthStage.busy;
     return Scaffold(
-      body: Center(
+      body: SafeArea(
+          child: Center(
+              child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.lock_outline, size: 64),
+            const AmetsuyuAvatar(size: 120),
             const SizedBox(height: 16),
-            Text(loc.lockTitle),
+            Text(loc.lockTitle,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 24),
             if (auth.error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Text(auth.error!,
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed:
-                  busy ? null : () => context.read<AuthController>().unlockWithBiometrics(),
+              onPressed: busy
+                  ? null
+                  : () => context.read<AuthController>().unlockWithBiometrics(),
               icon: const Icon(Icons.fingerprint),
               label: Text(loc.lockUnlock),
             ),
@@ -172,7 +201,7 @@ class LockScreen extends StatelessWidget {
             ),
           ],
         ),
-      ),
+      ))),
     );
   }
 }
@@ -188,16 +217,22 @@ class SourceSelectScreen extends StatelessWidget {
     final auth = context.watch<AuthController>();
     final sources = auth.availableSources;
     return Scaffold(
-      appBar: AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
+      appBar:
+          AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
       body: ListView.separated(
+        padding: const EdgeInsets.all(16),
         itemCount: sources.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (_, i) => ListTile(
-          leading: const Icon(Icons.storage_outlined),
-          title: Text(sources[i]),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.read<AuthController>().selectSource(sources[i]),
-        ),
+        separatorBuilder: (_, __) => const SizedBox(height: 6),
+        itemBuilder: (_, i) => Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              minTileHeight: 76,
+              leading: const CircleAvatar(child: Icon(Icons.storage_rounded)),
+              title: Text(sources[i]),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  context.read<AuthController>().selectSource(sources[i]),
+            )),
       ),
     );
   }

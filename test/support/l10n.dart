@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:filebrowser_mobile/src/ui/ametsuyu_theme.dart';
 import 'package:filebrowser_mobile/l10n/app_localizations.dart';
 
 /// The English [AppLocalizations], for unit tests that call display-string
@@ -11,8 +12,11 @@ final AppLocalizations l10nEn = lookupAppLocalizations(const Locale('en'));
 /// [MaterialApp] so `AppLocalizations.of(context)` resolves.
 Widget l10nWrap(Widget child) {
   return MaterialApp(
+    debugShowCheckedModeBanner: false,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
+    theme: ametsuyuTheme(Brightness.light),
+    darkTheme: ametsuyuTheme(Brightness.dark),
     home: child,
   );
 }

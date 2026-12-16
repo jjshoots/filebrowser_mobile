@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -17,12 +16,14 @@ import '../data/preferences_store.dart';
 import '../transfers/transfer_record.dart';
 import '../transfers/transfer_service.dart';
 import '../transfers/upload_source.dart';
+import 'ametsuyu_theme.dart';
 import 'batch_ops.dart';
 import 'breadcrumbs.dart';
 import 'destination_picker.dart';
 import 'error_display.dart';
 import 'image_gallery_screen.dart';
 import 'item_actions.dart';
+import 'resource_view.dart';
 import 'search_screen.dart';
 import 'selection_controller.dart';
 import 'shares_screen.dart';
@@ -38,8 +39,8 @@ import 'video_player_screen.dart';
 String folderUploadMessage(
     AppLocalizations loc, String folder, int enqueued, int failed) {
   if (enqueued == 0) {
-    return loc.browserFolderUploadFailed(
-        loc.browserFolderUploadUnreadable(failed));
+    return loc
+        .browserFolderUploadFailed(loc.browserFolderUploadUnreadable(failed));
   }
   return [
     loc.browserUploadingCountFrom(enqueued, folder),
@@ -47,9 +48,7 @@ String folderUploadMessage(
   ].join(', ');
 }
 
-/// Gallery-style browser: a unified grid where folders are tiles and
-/// images/videos show thumbnails. Tapping media opens an in-app viewer/player;
-/// download/upload/rename/delete are secondary actions (FAB + long-press sheet).
+/// Browse the selected source and manage transfers and shared links.
 class BrowserScreen extends StatefulWidget {
   const BrowserScreen({super.key});
 
@@ -63,9 +62,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late SortKey _sortKey;
   late bool _sortAsc;
 
-  // Retained across rebuilds so the grid's scroll offset survives opening and
-  // closing a media viewer (product item 2) and any incidental rebuild. See the
-  // diagnosis note above [build].
+  late bool _grid;
+  int _tab = 0;
   final ScrollController _scrollController = ScrollController();
 
   // --- multiselect -----------------------------------------------------------
@@ -116,13 +114,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
           SizedBox(
             width: 22,
             child: active
-                ? Icon(_sortAsc ? Icons.arrow_upward : Icons.arrow_downward, size: 18)
+                ? Icon(_sortAsc ? Icons.arrow_upward : Icons.arrow_downward,
+                    size: 18)
                 : null,
           ),
           const SizedBox(width: 8),
-          Text(label,
-              style: TextStyle(
-                  fontWeight: active ? FontWeight.bold : FontWeight.normal)),
+          Flexible(
+              child: Text(label,
+                  style: TextStyle(
+                      fontWeight:
+                          active ? FontWeight.bold : FontWeight.normal))),
         ],
       ),
     );
@@ -149,6 +150,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     // Seed the sort from the persisted preference so the user's last choice is
     // applied immediately on launch. context.read is allowed in initState.
     final sort = _prefs.sort;
+    _grid = _prefs.gridView;
     _sortKey = sort.key;
     _sortAsc = sort.ascending;
     _listing = _client.listDirectory(_path);
@@ -213,7 +215,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openSearch() async {
     final pick = await Navigator.of(context).push<SearchPick>(
       MaterialPageRoute(
-        builder: (_) => SearchScreen(client: _client, root: _path),
+        builder: (_) => SearchScreen(
+            client: _client, root: _path, folderItems: _visibleItems),
       ),
     );
     if (pick == null || !mounted) return;
@@ -251,12 +254,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
         client: _client,
         user: context.read<AuthController>().user,
       ),
-    ));
-  }
-
-  void _openShares() {
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SharesScreen(client: _client),
     ));
   }
 
@@ -336,11 +333,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     ));
   }
 
-  void _handleLongPress(FbResource item, List<FbResource> all) {
-    // Long-press is the gesture that *enters* multiselect (selecting the item);
-    // once armed it toggles, like the OS gallery. The per-item action sheet
-    // (rename / single download / delete) stays reachable by tapping a generic
-    // file when NOT selecting — see [_handleTap]'s default branch.
+  void _handleLongPress(FbResource item) {
     if (_selection.active) {
       _selection.toggle(item.path);
     } else {
@@ -450,8 +443,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       filename: '$base.zip',
       directory: choice.directory,
     );
-    messenger.showSnackBar(SnackBar(
-        content: Text(loc.browserDownloadingCountZip(names.length))));
+    messenger.showSnackBar(
+        SnackBar(content: Text(loc.browserDownloadingCountZip(names.length))));
   }
 
   Future<void> _moveOrCopySelected(TransferOp op) async {
@@ -619,7 +612,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
       try {
         final listing = await client.listDirectory(destDir);
         existing.addAll(listing.items.map((e) => e.name));
-      } catch (_) {/* best-effort: unknown names fall through to override=false */}
+      } catch (_) {
+        /* best-effort: unknown names fall through to override=false */
+      }
       if (!mounted) return;
       effectiveFolder = folderName;
       var override = false;
@@ -892,8 +887,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
       // file-backed items (a stray text/link share) gets explicit feedback
       // rather than the app silently coming forward and doing nothing.
       if (shared.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_loc.browserOnlyFilesUpload)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_loc.browserOnlyFilesUpload)));
       }
       return;
     }
@@ -960,9 +955,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
     final loc = _loc;
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
           children: [
             ListTile(
               leading: const Icon(Icons.upload_file),
@@ -998,160 +996,329 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   // --- build -----------------------------------------------------------------
 
-  // Scroll-retention (product item 2): the offset is preserved because (a) the
-  // directory listing Future lives in [_listing] and is only reassigned in
-  // [_open] — plain rebuilds (e.g. returning from a viewer) reuse the resolved
-  // snapshot rather than re-fetching — and (b) the grid uses a retained
-  // [_scrollController] plus a per-path PageStorageKey, so the offset is not
-  // discarded when the widget subtree rebuilds.
   @override
   Widget build(BuildContext context) {
     final user = context.read<AuthController>().user;
     final selecting = _selection.active;
+    final showCreate = user != null && user.createPermission != false;
     return PopScope(
-      // The system/app back gesture is intercepted while there is in-app state
-      // to unwind: selection mode exits first, then back walks up one
-      // directory at a time. Only at the root (with no selection) does back
-      // reach the OS and leave the app.
-      canPop: !selecting && _path == '/',
+      canPop: !selecting && _tab == 0 && _path == '/',
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (selecting) {
           _selection.exit();
+        } else if (_tab != 0) {
+          setState(() => _tab = 0);
         } else {
           _goUp();
         }
       },
       child: Scaffold(
-        appBar: selecting
-            ? _selectionAppBar(context)
-            : _browseAppBar(context, user),
-        body: RefreshIndicator(
-          onRefresh: () async => _open(_path),
-          child: FutureBuilder<FbResource>(
-            future: _listing,
-            builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (snap.hasError) {
-                return CopyableErrorView(
-                    message: snap.error.toString(), onRetry: () => _open(_path));
-              }
-              final items = snap.data?.sortedBy(_sortKey, _sortAsc) ?? const [];
-              // Cache for the contextual app bar / batch actions (see field).
-              _visibleItems = items;
-              if (items.isEmpty) return const _EmptyView();
-              return _ResourceGrid(
-                // Keyed by path so each directory retains its own scroll position.
-                key: PageStorageKey<String>(_path),
-                items: items,
-                client: _client,
-                controller: _scrollController,
-                selectionActive: selecting,
-                selectedPaths: _selection.selected,
-                onTap: (item) => _handleTap(item, items),
-                onLongPress: (item) => _handleLongPress(item, items),
-              );
-            },
-          ),
+        appBar: _tab != 0
+            ? null
+            : selecting
+                ? _selectionAppBar(context)
+                : _searchBar(user),
+        body: IndexedStack(
+          index: _tab == 0 ? 0 : 1,
+          children: [
+            _files(showCreate),
+            if (_tab == 1) const TransfersScreen(),
+            if (_tab == 2) SharesScreen(client: _client),
+          ],
         ),
         bottomNavigationBar:
-            selecting ? _selectionActionBar(context, user) : null,
-        floatingActionButton: selecting
-            ? null
-            : FloatingActionButton(
+            selecting ? _selectionActionBar(context, user) : _navigationBar(),
+        floatingActionButton: _tab == 0 && !selecting && showCreate
+            ? FloatingActionButton(
                 onPressed: _showCreateMenu,
                 tooltip: _loc.actionCreate,
-                child: const Icon(Icons.add),
-              ),
+                child: const Icon(Icons.add, size: 32),
+              )
+            : null,
       ),
     );
   }
 
-  AppBar _browseAppBar(BuildContext context, FbUser? user) {
-    final loc = _loc;
-    return AppBar(
-      title: Breadcrumbs(path: _path, onTap: _open),
-      leading: _path == '/'
-          ? null
-          : IconButton(
-              icon: const Icon(Icons.arrow_back),
-              tooltip: loc.browserUpTooltip,
-              onPressed: _goUp),
-      actions: [
-        IconButton(
-            icon: const Icon(Icons.search),
-            tooltip: loc.browserSearchTooltip,
-            onPressed: _openSearch),
-        _transfersAction(context),
-        PopupMenuButton<SortKey>(
-          icon: const Icon(Icons.sort),
-          tooltip: loc.browserSortTooltip,
-          onSelected: _applySort,
-          itemBuilder: (_) => [
-            _sortMenuItem(SortKey.name, loc.sortName),
-            _sortMenuItem(SortKey.size, loc.sortSize),
-            _sortMenuItem(SortKey.modified, loc.sortDateModified),
-          ],
-        ),
-        IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: loc.browserRefreshTooltip,
-            onPressed: () => _open(_path)),
-        PopupMenuButton<String>(
-          tooltip: loc.browserMoreOptionsTooltip,
-          onSelected: (v) {
-            if (v == 'status') _openStatus();
-            if (v == 'shares') _openShares();
-            if (v == 'dlfolder') _setDownloadFolder();
-            if (v == 'lock') context.read<AuthController>().signOut();
-            if (v == 'forget') context.read<AuthController>().signOut(forget: true);
+  Widget _files(bool showCreate) {
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: () async {
+          _open(_path);
+          // FutureBuilder displays any error from the same request.
+          await _listing.then<void>((_) {}, onError: (Object _) {});
+        },
+        child: FutureBuilder<FbResource>(
+          future: _listing,
+          builder: (context, snap) {
+            final waiting = snap.connectionState == ConnectionState.waiting;
+            final items =
+                snap.data?.sortedBy(_sortKey, _sortAsc) ?? const <FbResource>[];
+            _visibleItems = waiting ? const [] : items;
+            return CustomScrollView(
+              key: PageStorageKey((_path, _grid)),
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(child: _folderHeader()),
+                if (waiting)
+                  const SliverToBoxAdapter(child: LinearProgressIndicator())
+                else if (snap.hasError)
+                  SliverFillRemaining(
+                    child: CopyableErrorView(
+                      message: snap.error.toString(),
+                      onRetry: () => _open(_path),
+                    ),
+                  )
+                else if (items.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                        child: EmptyState(
+                      icon: Icons.folder_open_rounded,
+                      title: _loc.browserEmptyFolder,
+                      hint: showCreate ? _loc.emptyFolderHint : null,
+                    )),
+                  )
+                else
+                  SliverPadding(
+                    padding:
+                        EdgeInsets.fromLTRB(16, 4, 16, showCreate ? 96 : 16),
+                    sliver: ResourceView(
+                      grid: _grid,
+                      items: items,
+                      client: _client,
+                      selection: _selection.active ? _selection.selected : null,
+                      onTap: (item) => _handleTap(item, items),
+                      onLongPress: _handleLongPress,
+                      onActions: _showActions,
+                    ),
+                  ),
+              ],
+            );
           },
-          itemBuilder: (_) => [
-            PopupMenuItem(value: 'status', child: Text(loc.statusTitle)),
-            PopupMenuItem(value: 'shares', child: Text(loc.sharesTitle)),
-            PopupMenuItem(
-                value: 'dlfolder', child: Text(loc.browserMenuDownloadFolder)),
-            PopupMenuItem(
-                value: 'lock',
-                child: Text(loc.lockWithUser(user?.username ?? ''))),
-            PopupMenuItem(
-                value: 'forget', child: Text(loc.actionSignOutForget)),
-          ],
         ),
+      ),
+    );
+  }
+
+  AppBar _searchBar(FbUser? user) {
+    final loc = _loc;
+    final colors = Theme.of(context).colorScheme;
+    return AppBar(
+      automaticallyImplyLeading: false,
+      toolbarHeight: 76,
+      titleSpacing: 16,
+      title: Material(
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        color: colors.surfaceContainerHighest,
+        child: Row(children: [
+          Expanded(
+            child: InkWell(
+              onTap: _openSearch,
+              child: SizedBox(
+                height: 56,
+                child: Row(children: [
+                  const SizedBox(width: 18),
+                  const Icon(Icons.search_rounded),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: Text(loc.searchFiles,
+                          style: Theme.of(context).textTheme.bodyLarge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis)),
+                ]),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: loc.browserMoreOptionsTooltip,
+            position: PopupMenuPosition.under,
+            onSelected: (v) {
+              if (v == 'refresh') _open(_path);
+              if (v == 'status') _openStatus();
+              if (v == 'dlfolder') _setDownloadFolder();
+              if (v == 'lock') context.read<AuthController>().signOut();
+              if (v == 'forget') {
+                context.read<AuthController>().signOut(forget: true);
+              }
+            },
+            itemBuilder: (_) => [
+              for (final (value, icon, label) in [
+                ('status', Icons.dns_outlined, loc.statusTitle),
+                (
+                  'dlfolder',
+                  Icons.download_outlined,
+                  loc.browserMenuDownloadFolder
+                ),
+                ('refresh', Icons.refresh, loc.browserRefreshTooltip),
+                (
+                  'lock',
+                  Icons.lock_outline,
+                  loc.lockWithUser(user?.username ?? '')
+                ),
+                ('forget', Icons.logout, loc.actionSignOutForget),
+              ])
+                PopupMenuItem(
+                  value: value,
+                  child: Row(children: [
+                    Icon(icon, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(label)),
+                  ]),
+                ),
+            ],
+            child: const Padding(
+                padding: EdgeInsets.all(10), child: AmetsuyuAvatar()),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _folderHeader() {
+    final theme = Theme.of(context);
+    final loc = _loc;
+    final labels = {
+      SortKey.name: loc.sortName,
+      SortKey.size: loc.sortSize,
+      SortKey.modified: loc.sortDateModified,
+    };
+    final root = _path == '/';
+    final parent = p.posix.dirname(_path);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!root && parent != '/')
+          Breadcrumbs(path: parent, rootLabel: loc.myFiles, onTap: _open),
+        Row(children: [
+          if (!root)
+            IconButton(
+              icon: const Icon(Icons.arrow_back_rounded),
+              tooltip: loc.browserUpTooltip,
+              onPressed: _goUp,
+            ),
+          Expanded(
+              child: Text(root ? loc.myFiles : p.posix.basename(_path),
+                  style: theme.textTheme.headlineLarge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+              child: Align(
+            alignment: Alignment.centerLeft,
+            child: PopupMenuButton<SortKey>(
+              onSelected: _applySort,
+              tooltip: loc.browserSortTooltip,
+              position: PopupMenuPosition.under,
+              itemBuilder: (_) => [
+                for (final entry in labels.entries)
+                  _sortMenuItem(entry.key, entry.value),
+              ],
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: ShapeDecoration(
+                    shape: const StadiumBorder(),
+                    color: theme.colorScheme.surfaceContainerHigh),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(
+                      child: Text(labels[_sortKey]!,
+                          style: theme.textTheme.labelLarge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  Icon(
+                      _sortAsc
+                          ? Icons.arrow_upward_rounded
+                          : Icons.arrow_downward_rounded,
+                      size: 18),
+                ]),
+              ),
+            ),
+          )),
+          const SizedBox(width: 10),
+          _viewButton(false, loc.listView, Icons.view_list_rounded),
+          const SizedBox(width: 3),
+          _viewButton(true, loc.gridView, Icons.grid_view_rounded),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _viewButton(bool grid, String label, IconData icon) {
+    final active = _grid == grid;
+    final colors = Theme.of(context).colorScheme;
+    const outer = Radius.circular(26);
+    const inner = Radius.circular(6);
+    return Semantics(
+      selected: active,
+      child: IconButton(
+        style: IconButton.styleFrom(
+          minimumSize: const Size(56, 48),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.horizontal(
+            left: !grid || active ? outer : inner,
+            right: grid || active ? outer : inner,
+          )),
+          backgroundColor:
+              active ? colors.primary : colors.surfaceContainerHigh,
+          foregroundColor: active ? colors.onPrimary : colors.onSurfaceVariant,
+        ),
+        onPressed: () {
+          if (active) return;
+          setState(() => _grid = grid);
+          unawaited(_prefs.setGridView(grid));
+        },
+        tooltip: label,
+        icon: Icon(icon),
+      ),
+    );
+  }
+
+  Widget _navigationBar() {
+    final loc = _loc;
+    return NavigationBar(
+      selectedIndex: _tab,
+      onDestinationSelected: (value) => setState(() => _tab = value),
+      destinations: [
+        NavigationDestination(
+          icon: const Icon(Icons.folder_outlined),
+          selectedIcon: const Icon(Icons.folder_rounded),
+          label: loc.breadcrumbsRoot,
+        ),
+        NavigationDestination(
+          icon: StreamBuilder<List<TransferRecord>>(
+            stream: _transfers.records,
+            initialData: _transfers.current,
+            builder: (context, snap) {
+              final count = activeTransferCount(snap.data ?? const []);
+              return Badge.count(
+                count: count,
+                isLabelVisible: count > 0,
+                child: const Icon(Icons.swap_vert_rounded),
+              );
+            },
+          ),
+          label: loc.transfersTitle,
+        ),
+        NavigationDestination(
+            icon: const Icon(Icons.link_rounded), label: loc.linksTab),
       ],
     );
   }
 
-  /// Transfers app-bar action: an icon that opens [TransfersScreen], badged with
-  /// the live count of in-flight transfers (hidden when zero). The count folds
-  /// the service's broadcast record stream via [activeTransferCount].
-  Widget _transfersAction(BuildContext context) {
-    return StreamBuilder<List<TransferRecord>>(
-      stream: _transfers.records,
-      initialData: _transfers.current,
-      builder: (context, snap) {
-        final count = activeTransferCount(snap.data ?? const []);
-        final button = IconButton(
-          icon: const Icon(Icons.swap_vert),
-          tooltip: AppLocalizations.of(context).transfersTitle,
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const TransfersScreen()),
-          ),
-        );
-        if (count == 0) return button;
-        return Badge(label: Text('$count'), child: button);
-      },
-    );
-  }
-
-  /// Contextual app bar shown in selection mode: count, select-all, clear.
   AppBar _selectionAppBar(BuildContext context) {
     final loc = _loc;
     final total = _visibleItems.length;
     final allSelected = total > 0 && _selection.count >= total;
     return AppBar(
+      toolbarHeight: 76,
       leading: IconButton(
         icon: const Icon(Icons.close),
         tooltip: loc.browserExitSelectionTooltip,
@@ -1170,33 +1337,43 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  /// Bottom action bar for the current selection. Rename/move/copy/delete are
-  /// gated on modify permission; download is always available. Rename is a
-  /// single-item op (the only way to rename a folder or media file, since their
-  /// tap routes to navigation/viewer rather than the per-item sheet), so it is
-  /// enabled only when exactly one item is selected.
+  /// Only users with modify access can change the selected files.
   Widget _selectionActionBar(BuildContext context, FbUser? user) {
     final loc = _loc;
     final canModify = user?.canModify ?? false;
     final has = _selection.count > 0;
     final single = _selection.count == 1;
-    return BottomAppBar(
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _barAction(Icons.download_outlined, loc.actionDownload,
-              has ? _downloadSelected : null),
-          _barAction(
-              Icons.share_outlined, loc.actionShare, has ? _shareSelected : null),
-          _barAction(Icons.drive_file_rename_outline, loc.actionRename,
-              single && canModify ? _renameSelected : null),
-          _barAction(Icons.drive_file_move_outlined, loc.actionMove,
-              has && canModify ? () => _moveOrCopySelected(TransferOp.move) : null),
-          _barAction(Icons.copy_outlined, loc.actionCopy,
-              has && canModify ? () => _moveOrCopySelected(TransferOp.copy) : null),
-          _barAction(Icons.delete_outline, loc.actionDelete,
-              has && canModify ? _deleteSelected : null),
-        ],
+    return SafeArea(
+      minimum: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(32),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _barAction(Icons.download_outlined, loc.actionDownload,
+                has ? _downloadSelected : null),
+            _barAction(Icons.share_outlined, loc.actionShare,
+                has ? _shareSelected : null),
+            _barAction(Icons.drive_file_rename_outline, loc.actionRename,
+                single && canModify ? _renameSelected : null),
+            _barAction(
+                Icons.drive_file_move_outlined,
+                loc.actionMove,
+                has && canModify
+                    ? () => _moveOrCopySelected(TransferOp.move)
+                    : null),
+            _barAction(
+                Icons.copy_outlined,
+                loc.actionCopy,
+                has && canModify
+                    ? () => _moveOrCopySelected(TransferOp.copy)
+                    : null),
+            _barAction(Icons.delete_outline, loc.actionDelete,
+                has && canModify ? _deleteSelected : null),
+          ],
+        ),
       ),
     );
   }
@@ -1224,227 +1401,26 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Widget _barAction(IconData icon, String label, VoidCallback? onPressed) {
+    final compact = MediaQuery.sizeOf(context).width < 480 ||
+        MediaQuery.textScalerOf(context).scale(12) > 14;
     return Expanded(
-      child: InkWell(
-        onTap: onPressed,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon),
-              const SizedBox(height: 2),
-              Text(label, style: const TextStyle(fontSize: 11)),
-            ],
+      child: Tooltip(
+        message: label,
+        child: TextButton(
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(48, 56),
+            foregroundColor: icon == Icons.delete_outline
+                ? Theme.of(context).colorScheme.error
+                : null,
           ),
+          onPressed: onPressed,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 23),
+            if (!compact) Text(label, style: const TextStyle(fontSize: 11)),
+          ]),
         ),
       ),
     );
   }
 }
-
-/// The directory listing as a gallery grid.
-///
-/// Extracted from [BrowserScreen] so it can be extended cleanly: multiselect
-/// adds a `selectedPaths` set + selection chrome here, and transfers can surface
-/// per-tile progress — all without touching the screen's navigation/sort/error
-/// wiring. Tap and long-press are reported per
-/// item via callbacks; the parent decides what they mean (activate vs. select).
-///
-/// Takes the parent's retained [controller] so scroll offset survives rebuilds
-/// (product item 2).
-class _ResourceGrid extends StatelessWidget {
-  const _ResourceGrid({
-    super.key,
-    required this.items,
-    required this.client,
-    required this.controller,
-    required this.selectionActive,
-    required this.selectedPaths,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final List<FbResource> items;
-  final FileBrowserClient client;
-  final ScrollController controller;
-  final bool selectionActive;
-  final Set<String> selectedPaths;
-  final ValueChanged<FbResource> onTap;
-  final ValueChanged<FbResource> onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      controller: controller,
-      padding: const EdgeInsets.all(4),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 4,
-        mainAxisSpacing: 4,
-      ),
-      itemCount: items.length,
-      itemBuilder: (_, i) => _GalleryTile(
-        item: items[i],
-        client: client,
-        selectionActive: selectionActive,
-        selected: selectedPaths.contains(items[i].path),
-        onTap: () => onTap(items[i]),
-        onLongPress: () => onLongPress(items[i]),
-      ),
-    );
-  }
-}
-
-/// One grid cell: folder, image thumbnail, video thumbnail (+play badge), or
-/// a generic file tile.
-class _GalleryTile extends StatelessWidget {
-  const _GalleryTile({
-    required this.item,
-    required this.client,
-    required this.selectionActive,
-    required this.selected,
-    required this.onTap,
-    required this.onLongPress,
-  });
-
-  final FbResource item;
-  final FileBrowserClient client;
-  final bool selectionActive;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final surface = Theme.of(context).colorScheme.surfaceContainerHighest;
-    Widget content;
-    if (item.isDir) {
-      content = _labelled(surface, Icons.folder, item.name);
-    } else if (item.isImage || item.isVideo) {
-      content = Stack(
-        fit: StackFit.expand,
-        children: [
-          CachedNetworkImage(
-            imageUrl: client.previewUri(item.path).toString(),
-            httpHeaders: client.authHeaders,
-            fit: BoxFit.cover,
-            placeholder: (_, __) => Container(color: surface),
-            errorWidget: (_, __, ___) => Container(
-              color: surface,
-              child: Icon(item.isVideo ? Icons.movie : Icons.broken_image,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-            ),
-          ),
-          if (item.isVideo)
-            const Center(
-              // Dark scrim disc behind the glyph so it stays visible over
-              // light thumbnails.
-              child: DecoratedBox(
-                decoration:
-                    BoxDecoration(color: Colors.black38, shape: BoxShape.circle),
-                child:
-                    Icon(Icons.play_circle_fill, color: Colors.white, size: 40),
-              ),
-            ),
-        ],
-      );
-    } else {
-      content = _labelled(surface, _iconForType(item), item.name);
-    }
-
-    final primary = Theme.of(context).colorScheme.primary;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // Media tiles render only a thumbnail, so name the tap target for
-        // screen readers (labelled tiles carry their own text already).
-        Semantics(
-          label: item.isViewableMedia ? item.name : null,
-          button: true,
-          selected: selected,
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: ClipRRect(
-                borderRadius: BorderRadius.circular(6), child: content),
-          ),
-        ),
-        // Selected highlight: a translucent wash + border, non-interactive so
-        // taps still reach the InkWell beneath.
-        if (selected)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: primary.withValues(alpha: 0.25),
-                  border: Border.all(color: primary, width: 3),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-            ),
-          ),
-        // Checkmark / empty-circle overlay while selecting.
-        if (selectionActive)
-          Positioned(
-            top: 4,
-            right: 4,
-            child: Container(
-              decoration: const BoxDecoration(
-                  color: Colors.white, shape: BoxShape.circle),
-              child: Icon(
-                selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: selected ? primary : Colors.grey,
-                size: 22,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _labelled(Color bg, IconData icon, String name) => Container(
-        color: bg,
-        padding: const EdgeInsets.all(6),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 40),
-            const SizedBox(height: 6),
-            Text(name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12)),
-          ],
-        ),
-      );
-
-  IconData _iconForType(FbResource item) {
-    switch (item.type) {
-      case 'pdf':
-        return Icons.picture_as_pdf;
-      case 'text':
-      case 'textImmutable':
-        return Icons.description;
-      case 'audio':
-        return Icons.audiotrack;
-      default:
-        return Icons.insert_drive_file;
-    }
-  }
-}
-
-class _EmptyView extends StatelessWidget {
-  const _EmptyView();
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      children: [
-        const SizedBox(height: 120),
-        Center(child: Text(AppLocalizations.of(context).browserEmptyFolder)),
-      ],
-    );
-  }
-}
-

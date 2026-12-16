@@ -1,9 +1,8 @@
-# Privacy Policy
+# Privacy policy
 
-**App:** File Browser Mobile (`com.filebrowser_quantum_mobile`)
-**Last updated:** 2026-07-28
+Ametsuyu Files for Android (`net.ametsuyu.files`) · December 16, 2026
 
-File Browser Mobile is a client app for self-hosted [File Browser](https://filebrowser.org/) servers. It connects only to the server address you enter yourself.
+Ametsuyu Files connects to self-hosted [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) servers. You choose the server address.
 
 ## Data we collect
 
@@ -14,9 +13,10 @@ None. The app has no analytics, no crash reporting, no advertising, and no track
 - **Server address and login credentials** — stored locally in Android's encrypted storage (Android Keystore via `flutter_secure_storage`) so you can sign in again without retyping them. They are sent only to the server you configured, over the connection you configured.
 - **Biometric unlock** — if you enable it, authentication is handled entirely by Android's system biometric prompt. The app never sees, stores, or transmits your fingerprint or face data.
 - **Preferences** (sort order, view settings) — stored locally.
-- **Downloaded files and cached thumbnails** — stored locally in the app's storage.
+- **File previews and cache** — thumbnails and temporary files on your device.
 
-All of this is deleted when you uninstall the app or clear its data.
+When you clear app data or uninstall the app, Android removes its private data.
+Files you save to a separate folder or send to another app can remain there.
 
 ## Network traffic
 
@@ -38,4 +38,4 @@ Changes to this policy will be published at this URL with an updated date.
 
 ## Contact
 
-Questions: open an issue on this repository or email jet@eluve.com.
+For questions about this app, see the [Ametsuyu Files repository](https://github.com/adacch1/ametsuyu-files).

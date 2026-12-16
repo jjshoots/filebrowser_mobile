@@ -1,0 +1,198 @@
+import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
+import 'package:filebrowser_mobile/src/api/models.dart';
+import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
+import 'package:filebrowser_mobile/src/data/preferences_store.dart';
+import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
+import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
+import 'package:filebrowser_mobile/src/ui/login_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fakes.dart';
+import 'support/l10n.dart';
+import 'support/mock_adapter.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    ReceiveSharingIntent.setMockValues(
+      initialMedia: const [],
+      mediaStream: const Stream.empty(),
+    );
+  });
+
+  Future<void> openApp(WidgetTester tester,
+      {FbUser? account, Widget home = const BrowserScreen()}) async {
+    final prefs = await PreferencesStore.create();
+    final adapter = MockAdapter((request) {
+      if (request.uri.path.endsWith('/tools/search')) {
+        return MockAdapter.text('Invalid search scope', status: 400);
+      }
+      if (request.uri.path.endsWith('/share/list')) return MockAdapter.json([]);
+      final path = request.uri.queryParameters['path'] ?? '/';
+      return MockAdapter.json({
+        'path': path,
+        'name': path,
+        'isDir': true,
+        'items': path == '/'
+            ? [
+                {'name': 'Books', 'path': '/Books', 'isDir': true},
+                {'name': 'Notes.pdf', 'path': '/Notes.pdf', 'size': 1536},
+              ]
+            : [
+                {'name': 'Rain.txt', 'path': '/Books/Rain.txt', 'size': 24},
+              ],
+      });
+    });
+    final client =
+        FileBrowserClient(baseUrl: 'https://demo.example.com', adapter: adapter)
+          ..adoptToken('tok');
+    final user =
+        account ?? FbUser(username: 'Sam', canCreate: true, canModify: true);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider.value(value: prefs),
+        Provider(
+            create: (_) => TransferService(), dispose: (_, s) => s.dispose()),
+        ChangeNotifierProvider<AuthController>(
+            create: (_) => home is LoginScreen
+                ? _SetupAuth(prefs)
+                : FakeAuth(client, user, prefs)),
+      ],
+      child: l10nWrap(home),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+      'list shows sizes and remembers switching to a grid after restart',
+      (tester) async {
+    await openApp(tester);
+    expect(find.text('1.5 KB'), findsOneWidget);
+    await tester.tap(find.byTooltip('Grid view'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await openApp(tester);
+    expect(tester.getTopLeft(find.text('Books')).dx,
+        lessThan(tester.getTopLeft(find.text('Notes.pdf')).dx));
+    await tester.tap(find.byTooltip('List view'));
+    await tester.pumpAndSettle();
+    expect(find.text('1.5 KB'), findsOneWidget);
+  });
+
+  testWidgets('back from links returns to the same folder after changing tabs',
+      (tester) async {
+    await openApp(tester);
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfers'));
+    await tester.pumpAndSettle();
+    expect(find.text('No transfers yet'), findsOneWidget);
+    await tester.tap(find.text('Links'));
+    await tester.pumpAndSettle();
+    expect(find.text('No shared links yet'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Rain.txt'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Notes.pdf'), findsOneWidget);
+  });
+
+  testWidgets('long press keeps the selected row under your finger',
+      (tester) async {
+    await openApp(tester);
+    final books = find.text('Books');
+    final start = tester.getCenter(books);
+    await tester.longPress(books);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(books), start);
+    expect(find.text('1 selected'), findsOneWidget);
+  });
+
+  testWidgets('folder menu allows download without offering write actions',
+      (tester) async {
+    await openApp(tester,
+        account: FbUser.fromClaims({
+          'Permissions': {'create': false, 'modify': false}
+        }));
+    expect(find.byTooltip('Create'), findsNothing);
+    await tester.tap(find.byTooltip('Actions for Books'));
+    await tester.pumpAndSettle();
+    expect(find.text('Download as zip'), findsOneWidget);
+    expect(find.text('Delete'), findsNothing);
+    expect(find.text('Rename'), findsNothing);
+  });
+
+  testWidgets('upload stays reachable when Quantum omits global permissions',
+      (tester) async {
+    final user = FbUser.fromClaims(const {});
+    expect(user.canCreate, isFalse);
+    expect(user.canModify, isFalse);
+    await openApp(tester, account: user);
+    await tester.tap(find.byTooltip('Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('Upload files'), findsOneWidget);
+  });
+
+  testWidgets('failed server search filters this folder and opens a match',
+      (tester) async {
+    await openApp(tester);
+    await tester.tap(find.text('Search files'));
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'rain');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('this folder only'), findsOneWidget);
+    expect(find.textContaining('No results'), findsOneWidget);
+    await tester.enterText(input, 'bOo');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Books'), findsOneWidget);
+    expect(find.text('Notes.pdf'), findsNothing);
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rain.txt'), findsOneWidget);
+  });
+
+  testWidgets('narrow screens keep search and selection usable at large text',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 650);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.7;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester);
+    await tester.tap(find.text('Search files'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Books'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.byTooltip('Download'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('branded sign-in still validates empty credentials',
+      (tester) async {
+    await openApp(tester, home: const LoginScreen());
+    expect(find.text('Ametsuyu Files'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Required'), findsNWidgets(3));
+  });
+}
+
+class _SetupAuth extends AuthController {
+  _SetupAuth(PreferencesStore prefs) : super(prefs: prefs);
+
+  @override
+  AuthStage get stage => AuthStage.needsSetup;
+}

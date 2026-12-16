@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'File Browser';
+  String get appTitle => 'Ametsuyu Files';
 
   @override
   String get actionCancel => 'Cancel';
@@ -72,7 +72,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionContinue => 'Continue';
 
   @override
-  String get loginTitle => 'Connect to File Browser';
+  String get loginTitle => 'Sign in to your FileBrowser Quantum server.';
 
   @override
   String get loginServerUrlLabel => 'Server URL';
@@ -90,8 +90,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginValidationRequired => 'Required';
 
   @override
-  String get loginValidationHttpsOnly =>
-      'Use https:// — insecure http:// is not allowed';
+  String get loginValidationHttpsOnly => 'Enter an HTTPS server address.';
 
   @override
   String get loginContinue => 'Continue';
@@ -103,7 +102,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginHidePassword => 'Hide password';
 
   @override
-  String get lockTitle => 'File Browser is locked';
+  String get lockTitle => 'Ametsuyu Files is locked';
 
   @override
   String get lockUnlock => 'Unlock';
@@ -121,6 +120,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get breadcrumbsRoot => 'Files';
+
+  @override
+  String get myFiles => 'My files';
+
+  @override
+  String get searchFiles => 'Search files';
+
+  @override
+  String get listView => 'List view';
+
+  @override
+  String get gridView => 'Grid view';
+
+  @override
+  String get linksTab => 'Links';
+
+  @override
+  String itemActions(String name) {
+    return 'Actions for $name';
+  }
+
+  @override
+  String get emptyFolderHint => 'Tap + to upload files or create a folder.';
 
   @override
   String get browserUpTooltip => 'Up';
@@ -468,6 +490,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchClearTooltip => 'Clear';
+
+  @override
+  String get searchFolderOnly =>
+      'Server search unavailable. Showing matches in this folder only.';
 
   @override
   String get searchTypeToSearch => 'Type to search this folder';
