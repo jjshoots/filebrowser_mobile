@@ -9,7 +9,7 @@ import 'ametsuyu_theme.dart';
 import 'error_display.dart';
 
 /// Live list of background transfers (uploads + downloads), driven by
-/// [TransferService.records]. Each row shows the filename, a progress bar with
+/// [TransferService]. Each row shows the filename, a progress bar with
 /// percentage, and the current state, plus the controls that apply to that
 /// state: pause/resume (pausable downloads and chunked uploads), cancel, and
 /// retry for a failed/canceled task.
@@ -35,11 +35,10 @@ class TransfersScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: StreamBuilder<List<TransferRecord>>(
-        stream: transfers.records,
-        initialData: transfers.current,
-        builder: (context, snap) {
-          final records = snap.data ?? const <TransferRecord>[];
+      body: ListenableBuilder(
+        listenable: transfers.changes,
+        builder: (context, _) {
+          final records = transfers.current;
           if (records.isEmpty) {
             return Center(
                 child: SingleChildScrollView(

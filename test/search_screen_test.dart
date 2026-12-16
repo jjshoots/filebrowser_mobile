@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:dio/dio.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +103,38 @@ void main() {
       return tester
           .pumpWidget(l10nWrap(SearchScreen(client: client, root: '/')));
     }
+
+    testWidgets('nested search shows the full parent of a relative hit',
+        (tester) async {
+      final client = clientFor(MockAdapter((_) => MockAdapter.json([
+            {'path': 'sub/report.txt', 'type': 'text/plain'},
+          ])))
+        ..setSource('files');
+      await tester
+          .pumpWidget(l10nWrap(SearchScreen(client: client, root: '/My Docs')));
+      await tester.enterText(find.byType(TextField), 'report');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('/My Docs/sub'), findsOneWidget);
+    });
+
+    testWidgets('new input and closing search cancel unfinished requests',
+        (tester) async {
+      final pending = Completer<ResponseBody>();
+      final adapter = MockAdapter((_) => pending.future);
+      await pumpScreen(tester, clientFor(adapter));
+      await tester.enterText(find.byType(TextField), 'old');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.enterText(find.byType(TextField), 'replacement');
+      await tester.pump();
+      expect(adapter.requests.single.cancelToken?.isCancelled, isTrue);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpWidget(const SizedBox());
+      expect(adapter.requests, hasLength(2));
+      expect(adapter.requests.last.cancelToken?.isCancelled, isTrue);
+      pending.complete(MockAdapter.json([]));
+      await tester.pump();
+    });
 
     testWidgets('clear (X) affordance tracks live text without debounce lag',
         (tester) async {

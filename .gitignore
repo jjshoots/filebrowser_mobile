@@ -2,9 +2,9 @@
 .dart_tool/
 .packages
 build/
+coverage/
 .flutter-plugins
 .flutter-plugins-dependencies
-pubspec.lock
 
 # IDE
 .idea/
@@ -17,6 +17,7 @@ android/local.properties
 android/key.properties
 *.keystore
 *.jks
+*.p12
 
 # Secrets — server URL + credentials, never commit
 .env

@@ -12,21 +12,15 @@ import 'error_display.dart';
 import 'resource_view.dart';
 
 /// Use the same file types and thumbnails as the folder browser.
-FbResource searchResource(FbSearchResult hit) => FbResource(
-      path: resolveSearchPath('/', hit.path),
+FbResource searchResource(FbSearchResult hit, {String root = '/'}) =>
+    FbResource(
+      path: resolveSearchPath(root, hit.path),
       name: hit.name,
       size: 0,
       isDir: hit.isDir,
     );
 
-/// Resolves a server search hit (whose [relative] path is relative to the
-/// source root, with no leading slash, e.g. `Documents/beta.md`, or `dir/` for
-/// folders) into an absolute server path under [root].
-///
-/// Callers resolve against the source root (`/`), since quantum returns hit
-/// paths from the source root regardless of the searched scope. We strip any
-/// stray leading slash and the trailing slash folders carry, then posix-join
-/// onto [root]. PURE — see `search_screen_test.dart` (root/nested/unicode cases).
+/// Resolve a search hit relative to the folder you searched.
 String resolveSearchPath(String root, String relative) {
   var rel = relative.trim();
   while (rel.startsWith('/')) {
@@ -75,6 +69,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _controller = TextEditingController();
   Timer? _debounce;
+  CancelToken? _pending;
 
   /// Monotonic id so a slow earlier search can't overwrite a newer result set.
   int _requestId = 0;
@@ -100,11 +95,14 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _pending?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
   void _onChanged(String value) {
+    _pending?.cancel();
+    _requestId++;
     setState(() => _liveText = value);
     _debounce?.cancel();
     _debounce = Timer(_debounceDelay, () => _run(value));
@@ -119,6 +117,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _run(String raw) async {
+    _pending?.cancel();
     final id = ++_requestId;
     final query = raw.trim();
     setState(() {
@@ -137,29 +136,34 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     setState(() => _loading = true);
     try {
-      final hits = await widget.client.search(widget.root, query);
+      final token = _pending = CancelToken();
+      final hits =
+          await widget.client.search(widget.root, query, cancelToken: token);
       if (!mounted || id != _requestId) return;
       setState(() {
         _loading = false;
-        _results = hits.map(searchResource).toList();
+        _results =
+            hits.map((hit) => searchResource(hit, root: widget.root)).toList();
       });
     } catch (e) {
       if (!mounted || id != _requestId) return;
       setState(() {
         _loading = false;
-        // Quantum 2 can reject the search format that older servers use.
+        // Keep folder search available if the server rejects the query.
         if (e is DioException &&
             e.response?.statusCode == 400 &&
             widget.folderItems.isNotEmpty) {
           final term = query.toLowerCase();
           _folderOnly = true;
           _results = widget.folderItems
-              .where((item) => item.name.toLowerCase().contains(term))
+              .where((item) => item.lowercaseName.contains(term))
               .toList();
         } else {
           _error = e.toString();
         }
       });
+    } finally {
+      if (id == _requestId) _pending = null;
     }
   }
 

@@ -19,6 +19,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
 
 String get _baseUrl =>
     Platform.environment['FB_TEST_URL'] ?? 'http://localhost:8080';
@@ -48,7 +49,10 @@ void main() {
   /// many body bytes, then closes the connection, and returns null; otherwise
   /// it returns the HTTP status.
   Future<int?> post(String path, List<int> body,
-      {required bool override, bool chunkMode = true, int? cutAfter}) async {
+      {required bool override,
+      bool chunkMode = true,
+      int? cutAfter,
+      String? session}) async {
     final uri = client.uploadUri(path, override: override);
     final socket = await Socket.connect(uri.host, uri.port);
     final head = [
@@ -58,7 +62,8 @@ void main() {
       'Content-Type: application/octet-stream',
       'Content-Length: ${body.length}',
       if (chunkMode)
-        ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: body.length)
+        ...FileBrowserClient.chunkModeHeaders(
+                offset: 0, totalSize: body.length, session: session)
             .entries
             .map((e) => '${e.key}: ${e.value}'),
       'Connection: close',
@@ -121,10 +126,11 @@ void main() {
   test('a one-chunk POST cut mid-body leaves nothing; the same POST then '
       'succeeds without override', () async {
     final file = p('cut_new.bin');
-    await post(file, big, override: false, cutAfter: 1000000);
+    final session = const Uuid().v4();
+    await post(file, big, override: false, cutAfter: 1000000, session: session);
     expect(await client.resourceExists(file), isFalse);
 
-    expect(await post(file, big, override: false), 200);
+    expect(await post(file, big, override: false, session: session), 200);
     expect(await download(file), big);
   });
 

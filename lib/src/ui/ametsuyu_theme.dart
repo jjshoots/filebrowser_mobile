@@ -107,7 +107,7 @@ class AmetsuyuAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ClipOval(
         child: Image.asset(
-          'assets/ametsuyu-files.png',
+          'tool/brand/ic_launcher_playstore_512.png',
           width: size,
           height: size,
           cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),

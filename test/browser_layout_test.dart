@@ -5,6 +5,7 @@ import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
 import 'package:filebrowser_mobile/src/ui/login_screen.dart';
+import 'package:filebrowser_mobile/src/ui/resource_view.dart';
 import 'package:filebrowser_mobile/src/ui/video_player_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,6 +76,60 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('refresh preserves the select-all toggle', (tester) async {
+    await openApp(tester);
+    await tester.longPress(find.text('Books'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.select_all));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.deselect), findsOneWidget);
+    final refresh = tester
+        .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+        .show();
+    await tester.pumpAndSettle();
+    await refresh;
+    expect(find.byIcon(Icons.deselect), findsOneWidget);
+  });
+
+  testWidgets('toggling a second item leaves the first preview intact',
+      (tester) async {
+    await openApp(tester);
+    await tester.longPress(find.text('Books'));
+    await tester.pumpAndSettle();
+    FilePreview folder() =>
+        tester.widgetList<FilePreview>(find.byType(FilePreview)).first;
+    final preview = folder();
+    await tester.tap(find.text('Notes.pdf'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle_rounded), findsNWidgets(2));
+    expect(folder(), same(preview));
+  });
+
+  testWidgets('selection and layout reuse the sorted rows until navigation',
+      (tester) async {
+    await openApp(tester);
+    List<FbResource> rows() =>
+        tester.widget<ResourceView>(find.byType(ResourceView)).items;
+    final root = rows();
+    await tester.longPress(find.text('Books'));
+    await tester.pumpAndSettle();
+    expect(rows(), same(root));
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Grid view'));
+    await tester.pumpAndSettle();
+    expect(rows(), same(root));
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    expect(rows().map((row) => row.name), ['Rain.txt', 'Sample + song.mp4']);
+    await tester.tap(find.byTooltip('Sort'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Name').last);
+    await tester.pumpAndSettle();
+    expect(rows().first.name, 'Sample + song.mp4');
+  });
 
   testWidgets(
       'list shows sizes and remembers switching to a grid after restart',

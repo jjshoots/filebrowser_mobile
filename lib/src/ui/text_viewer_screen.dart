@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -47,6 +48,14 @@ class TextViewerScreen extends StatefulWidget {
 
 class _TextViewerScreenState extends State<TextViewerScreen> {
   late Future<String?> _content = _load();
+  CancelToken? _request;
+  late int? _size = widget.resource.size;
+
+  @override
+  void dispose() {
+    _request?.cancel();
+    super.dispose();
+  }
 
   /// The viewed file was renamed or deleted: this screen now shows stale
   /// content, so notify the browser and close. Invoked after an async flow,
@@ -56,12 +65,22 @@ class _TextViewerScreenState extends State<TextViewerScreen> {
     if (mounted) Navigator.of(context).pop();
   }
 
-  /// Null means "too large to preview" (never fetched).
+  /// If the file grows after the listing, stop the download at the cap.
   Future<String?> _load() async {
     if (widget.resource.size > TextViewerScreen.maxPreviewBytes) return null;
-    final bytes = await widget.client.downloadBytes(widget.resource.path);
-    if (bytes.length > TextViewerScreen.maxPreviewBytes) return null;
-    return utf8.decode(bytes, allowMalformed: true);
+    try {
+      final bytes = await widget.client.downloadBytes(
+        widget.resource.path,
+        maxBytes: TextViewerScreen.maxPreviewBytes,
+        cancelToken: _request = CancelToken(),
+      );
+      return utf8.decode(bytes, allowMalformed: true);
+    } on PreviewTooLarge catch (e) {
+      _size = e.size;
+      return null;
+    } finally {
+      _request = null;
+    }
   }
 
   @override
@@ -134,7 +153,9 @@ class _TextViewerScreenState extends State<TextViewerScreen> {
             const Icon(Icons.description_outlined, size: 48),
             const SizedBox(height: 12),
             Text(
-              loc.textViewerTooLarge(formatBytes(widget.resource.size)),
+              loc.textViewerTooLarge(_size == null
+                  ? '> ${formatBytes(TextViewerScreen.maxPreviewBytes)}'
+                  : formatBytes(_size!)),
               textAlign: TextAlign.center,
             ),
             if (widget.actions != null) ...[

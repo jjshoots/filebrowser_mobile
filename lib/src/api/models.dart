@@ -27,30 +27,31 @@ String formatBytes(int bytes) {
 
 /// Natural, case-insensitive string comparison: digit runs compare numerically
 /// so `img2` < `img10`. Mirrors the server's `maruel/natural` ordering.
-int naturalCompare(String a, String b) {
-  final x = a.toLowerCase();
-  final y = b.toLowerCase();
+int naturalCompare(String a, String b) =>
+    _compareFolded(a.toLowerCase(), b.toLowerCase());
+
+int _compareFolded(String x, String y) {
   var i = 0, j = 0;
   bool isDigit(int c) => c >= 0x30 && c <= 0x39;
   while (i < x.length && j < y.length) {
     final cx = x.codeUnitAt(i), cy = y.codeUnitAt(j);
     if (isDigit(cx) && isDigit(cy)) {
-      var ei = i;
-      while (ei < x.length && isDigit(x.codeUnitAt(ei))) {
-        ei++;
+      // Compare significant digits by length, then by the first difference.
+      while (i < x.length && x.codeUnitAt(i) == 0x30) {
+        i++;
       }
-      var ej = j;
-      while (ej < y.length && isDigit(y.codeUnitAt(ej))) {
-        ej++;
+      while (j < y.length && y.codeUnitAt(j) == 0x30) {
+        j++;
       }
-      // Strip leading zeros, then compare by length, then lexically.
-      final nx = x.substring(i, ei).replaceFirst(RegExp(r'^0+'), '');
-      final ny = y.substring(j, ej).replaceFirst(RegExp(r'^0+'), '');
-      if (nx.length != ny.length) return nx.length - ny.length;
-      final c = nx.compareTo(ny);
-      if (c != 0) return c;
-      i = ei;
-      j = ej;
+      var difference = 0;
+      while (i < x.length && isDigit(x.codeUnitAt(i))) {
+        if (j == y.length || !isDigit(y.codeUnitAt(j))) return 1;
+        if (difference == 0) difference = x.codeUnitAt(i) - y.codeUnitAt(j);
+        i++;
+        j++;
+      }
+      if (j < y.length && isDigit(y.codeUnitAt(j))) return -1;
+      if (difference != 0) return difference;
     } else {
       if (cx != cy) return cx - cy;
       i++;
@@ -75,6 +76,7 @@ class FbResource {
   /// Server-relative path, e.g. `/photos/img.jpg`.
   final String path;
   final String name;
+  late final String lowercaseName = name.toLowerCase();
   final int size;
   final bool isDir;
   final String? modified;
@@ -92,28 +94,31 @@ class FbResource {
   /// Children, populated only when [isDir] is true and this is a listing.
   final List<FbResource> items;
 
-  factory FbResource.fromJson(Map<String, dynamic> json) {
+  factory FbResource.fromJson(Map<String, dynamic> json) => _parse(json);
+
+  static FbResource _parse(Map<String, dynamic> json, [String? prefix]) {
+    final name = (json['name'] ?? '') as String;
     final type = json['type'] as String?;
-    final path = (json['path'] ?? '') as String;
-    // A directory listing carries its children split into `folders` + `files`;
-    // a leaf resource carries neither. `isDir` follows the `type` field, falling
-    // back to a bare `isDir` flag when one is present.
     final isDir = type == 'directory' || (json['isDir'] ?? false) as bool;
+    final rawPath = json['path'];
+    final String path;
+    if (prefix != null && (rawPath is! String || rawPath.isEmpty)) {
+      path = type == 'directory' ? '$prefix$name/' : '$prefix$name';
+    } else {
+      path = (rawPath ?? '') as String;
+    }
 
     final folders = json['folders'];
     final files = json['files'];
     final List<FbResource> items;
     if (folders is List || files is List) {
-      // Merge folders then files into one list (folders first, matching the web
-      // client) and compute each child's path from this directory's path, since
-      // children are returned without one.
+      // Quantum omits child paths. Share the prefix without copying maps.
+      final base = path.endsWith('/') ? path : '$path/';
       final merged = <FbResource>[];
-      for (final raw in [
-        if (folders is List) ...folders,
-        if (files is List) ...files,
-      ]) {
-        if (raw is Map<String, dynamic>) {
-          merged.add(FbResource.fromJson(_withChildPath(raw, path)));
+      for (final group in [folders, files]) {
+        if (group is! List) continue;
+        for (final raw in group) {
+          if (raw is Map<String, dynamic>) merged.add(_parse(raw, base));
         }
       }
       items = merged;
@@ -129,7 +134,7 @@ class FbResource {
 
     return FbResource(
       path: path,
-      name: (json['name'] ?? '') as String,
+      name: name,
       size: (json['size'] as num?)?.toInt() ?? 0,
       isDir: isDir,
       modified: json['modified'] as String?,
@@ -137,21 +142,6 @@ class FbResource {
       extension: json['extension'] as String?,
       items: items,
     );
-  }
-
-  /// Returns [child] with a computed `path` derived from [parentPath]: the
-  /// parent path joined with the child's name, plus a trailing slash for
-  /// directories. A pre-existing `path` is left untouched.
-  static Map<String, dynamic> _withChildPath(
-      Map<String, dynamic> child, String parentPath) {
-    final existing = child['path'];
-    if (existing is String && existing.isNotEmpty) return child;
-    final name = (child['name'] ?? '') as String;
-    final childIsDir = child['type'] == 'directory';
-    final parent =
-        parentPath.isEmpty || parentPath.endsWith('/') ? parentPath : '$parentPath/';
-    final base = parent.isEmpty ? '/$name' : '$parent$name';
-    return {...child, 'path': childIsDir ? '$base/' : base};
   }
 
   static const _imageExts = {
@@ -200,6 +190,9 @@ class FbResource {
     return ResourceActivation.openExternally;
   }
 
+  int compareName(FbResource other) =>
+      _compareFolded(lowercaseName, other.lowercaseName);
+
   /// Directories first, then natural case-insensitive name order (matches the
   /// File Browser web UI default).
   List<FbResource> get sortedItems => sortedBy(SortKey.name, true);
@@ -213,7 +206,7 @@ class FbResource {
       int c;
       switch (key) {
         case SortKey.name:
-          c = naturalCompare(a.name, b.name);
+          c = a.compareName(b);
           break;
         case SortKey.size:
           c = a.size.compareTo(b.size);
@@ -222,7 +215,7 @@ class FbResource {
           c = (a.modified ?? '').compareTo(b.modified ?? ''); // ISO8601 sorts lexically
           break;
       }
-      if (c == 0) c = naturalCompare(a.name, b.name);
+      if (c == 0 && key != SortKey.name) c = a.compareName(b);
       return asc ? c : -c;
     });
     return list;
@@ -261,14 +254,10 @@ class FbUser {
 }
 
 /// A single hit from `GET /api/tools/search`.
-///
-/// Results come back as a plain JSON array of `{path, type, source}` objects.
-/// [path] is absolute within the source's user scope (directories carry a
-/// trailing slash); [isDir] follows the `type` field.
 class FbSearchResult {
   FbSearchResult({required this.path, required this.isDir, this.source});
 
-  /// Source-scoped absolute path, e.g. `/photos/img.jpg`.
+  /// Path relative to the search folder. Directory paths end in a slash.
   final String path;
   final bool isDir;
 

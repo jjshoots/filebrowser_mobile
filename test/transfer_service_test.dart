@@ -13,6 +13,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_local_tree.dart';
 import 'support/mock_adapter.dart';
 
+class _CountingService extends TransferService {
+  _CountingService({required super.localTree});
+
+  int snapshots = 0;
+
+  @override
+  List<TransferRecord> get current {
+    snapshots++;
+    return super.current;
+  }
+}
+
 void main() {
   group('sharedDownloadsSubdir', () {
     test('a path under a Downloads root yields the trailing sub-path', () {
@@ -77,6 +89,176 @@ void main() {
     });
   });
 
+  test('only create transfer snapshots for listeners', () async {
+    final uri = Uri.parse('content://tree/doc/clip');
+    final tree = FakeLocalTree(files: {
+      uri: [1]
+    })
+      ..holdReads = true;
+    final service = _CountingService(localTree: tree);
+    addTearDown(service.dispose);
+    final client = FileBrowserClient(
+      baseUrl: 'https://demo.example',
+      adapter: MockAdapter((_) => MockAdapter.text('')),
+    );
+    await service.upload(
+        client: client,
+        remotePath: '/clip.mp4',
+        source: UriUploadSource(uri: uri, name: 'clip.mp4', size: null),
+        token: 't');
+    await Future<void>.delayed(Duration.zero);
+    expect(service.snapshots, 0);
+    expect(service.activeCount.value, 1);
+    final finished = service.records.firstWhere((rs) => rs.single.isComplete);
+    tree.heldReads.single.complete();
+    expect((await finished).single.filename, 'clip.mp4');
+    expect(service.snapshots, greaterThan(0));
+    expect(service.activeCount.value, 0);
+  });
+
+  test('a paused upload releases its slot and resumes behind queued work',
+      () async {
+    final uri = Uri.parse('content://tree/doc/video');
+    final tree = FakeLocalTree(files: {
+      uri: [1]
+    })
+      ..holdReads = true;
+    final adapter = MockAdapter((_) => MockAdapter.text(''));
+    final client =
+        FileBrowserClient(baseUrl: 'https://test.example', adapter: adapter);
+    final service = TransferService(localTree: tree);
+    addTearDown(service.dispose);
+    for (var i = 0; i < 3; i++) {
+      await service.upload(
+          client: client,
+          remotePath: '/$i',
+          source: UriUploadSource(uri: uri, name: '$i', size: null),
+          token: 't');
+    }
+    await Future<void>.delayed(Duration.zero);
+    TransferRecord first() =>
+        service.current.singleWhere((r) => r.filename == '0');
+    await service.pause(first());
+    tree.heldReads.first.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(first().canResume, isTrue);
+    expect(tree.heldReads, hasLength(3));
+    await service.resume(first());
+    await Future<void>.delayed(Duration.zero);
+    expect(first().status, TransferStatus.enqueued);
+    expect(tree.heldReads, hasLength(3));
+    final done =
+        service.records.firstWhere((rs) => rs.every((r) => r.isComplete));
+    tree.holdReads = false;
+    for (final gate in tree.heldReads.skip(1)) {
+      gate.complete();
+    }
+    await done;
+    expect(adapter.bodies.where((bytes) => bytes.isNotEmpty), hasLength(3));
+  });
+
+  test('bound pending reads and keep queued uploads cancelable', () async {
+    final uri = Uri.parse('content://tree/doc/video');
+    final tree = FakeLocalTree(files: {
+      uri: [1, 2]
+    })
+      ..holdReads = true;
+    final adapter = MockAdapter((_) => MockAdapter.text(''));
+    final client =
+        FileBrowserClient(baseUrl: 'https://test.example', adapter: adapter);
+    final service = TransferService(localTree: tree);
+    addTearDown(service.dispose);
+    for (var i = 0; i < 6; i++) {
+      await service.upload(
+        client: client,
+        remotePath: '/$i.mp4',
+        source: UriUploadSource(uri: uri, name: '$i.mp4', size: null),
+        token: 't',
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(tree.heldReads, hasLength(2));
+    TransferRecord row(int i) =>
+        service.current.singleWhere((r) => r.filename == '$i.mp4');
+    expect(row(2).status, TransferStatus.enqueued);
+    await service.cancel(row(2));
+    await service.cancel(row(3));
+    await Future<void>.delayed(Duration.zero);
+    expect(row(2).status, TransferStatus.canceled);
+    expect(service.activeCount.value, 4);
+    expect(service.current.map((r) => r.filename),
+        ['0.mp4', '1.mp4', '4.mp4', '5.mp4', '2.mp4', '3.mp4']);
+    await service.retry(row(3), token: 't');
+    await Future<void>.delayed(Duration.zero);
+    expect(row(3).status, TransferStatus.enqueued);
+    service.clearFinished();
+    expect(service.current, hasLength(5));
+    expect(service.activeCount.value, 5);
+    expect(tree.heldReads, hasLength(2));
+
+    final finished =
+        service.records.firstWhere((rs) => rs.every((r) => !r.isActive));
+    tree.holdReads = false;
+    for (final read in tree.heldReads) {
+      read.complete();
+    }
+    expect((await finished).every((r) => r.isComplete), isTrue);
+    final paths = adapter.requests.map((r) => r.uri.queryParameters['path']);
+    expect(paths,
+        unorderedEquals(['/0.mp4', '/1.mp4', '/3.mp4', '/4.mp4', '/5.mp4']));
+  });
+
+  test('dispose during a size check prevents a late upload', () async {
+    final uri = Uri.parse('content://tree/doc/clip');
+    final tree = FakeLocalTree(files: {
+      uri: [1]
+    })
+      ..holdSizes = true;
+    final service = TransferService(localTree: tree);
+    final adapter = MockAdapter((_) => MockAdapter.text(''));
+    final pending = service.upload(
+      client:
+          FileBrowserClient(baseUrl: 'https://test.example', adapter: adapter),
+      remotePath: '/clip',
+      source: UriUploadSource(uri: uri, name: 'clip', size: null),
+      token: 't',
+    );
+    service.dispose();
+    tree.heldSizes.single.complete();
+    await expectLater(pending, throwsStateError);
+    expect(service.current, isEmpty);
+    expect(adapter.requests, isEmpty);
+  });
+
+  test('dispose cancels reads and prevents queued uploads from starting',
+      () async {
+    final uri = Uri.parse('content://tree/doc/video');
+    final tree = FakeLocalTree(files: {
+      uri: [1]
+    })
+      ..holdReads = true;
+    final adapter = MockAdapter((_) => MockAdapter.text(''));
+    final client =
+        FileBrowserClient(baseUrl: 'https://test.example', adapter: adapter);
+    final service = TransferService(localTree: tree);
+    for (var i = 0; i < 3; i++) {
+      await service.upload(
+          client: client,
+          remotePath: '/$i',
+          source: UriUploadSource(uri: uri, name: '$i', size: null),
+          token: 't');
+    }
+    await Future<void>.delayed(Duration.zero);
+    service.dispose();
+    for (final read in tree.heldReads) {
+      read.complete();
+    }
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(adapter.requests, isEmpty);
+    expect(tree.heldReads, hasLength(2));
+  });
+
   group('upload size routing', () {
     test('a stated size of 0 with a non-empty file is measured and goes to '
         'the chunked engine', () async {
@@ -122,10 +304,14 @@ void main() {
 
   group('single-POST in chunk mode', () {
     test('singlePostHeaders: auth + one chunk of the whole file', () {
-      expect(singlePostHeaders(token: 't', bytes: 42), {
-        'Authorization': 'Bearer t',
-        ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 42),
-      });
+      final first = singlePostHeaders(token: 't', bytes: 42);
+      final second = singlePostHeaders(token: 't', bytes: 42);
+      expect(first['Authorization'], 'Bearer t');
+      expect(first['X-File-Chunk-Offset'], '0');
+      expect(first['X-File-Total-Size'], '42');
+      expect(first['X-File-Upload-Session'], isNotEmpty);
+      expect(first['X-File-Upload-Session'],
+          isNot(second['X-File-Upload-Session']));
     });
 
     test('singlePostHeaders: the URI arm adds Content-Disposition', () {
@@ -152,7 +338,10 @@ void main() {
       );
       await file.writeAsBytes(List.filled(9, 1)); // changed since enqueue
 
+      final session = task.headers['X-File-Upload-Session'];
       await TransferService().refreshUploadHeaders(task, token: 'new');
+      expect(session, isNotEmpty);
+      expect(task.headers['X-File-Upload-Session'], session);
 
       expect(task.headers['X-File-Total-Size'], '9');
       expect(task.headers['X-File-Chunk-Offset'], '0');

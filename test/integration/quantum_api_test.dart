@@ -118,6 +118,17 @@ void main() {
     expect(utf8.decode(got), 'quantum round trip $stamp');
   });
 
+  test('text preview accepts the exact limit and rejects growing files',
+      () async {
+    final file = p('preview.log');
+    await upload(file, utf8.encode('abcd'));
+    expect(await client.downloadBytes(file, maxBytes: 4), [97, 98, 99, 100]);
+    await expectLater(client.downloadBytes(file, maxBytes: 3),
+        throwsA(isA<PreviewTooLarge>()));
+    expect(await client.resourceExists(file), isTrue);
+    expect(await client.resourceExists(p('missing.log')), isFalse);
+  });
+
   test('video URL supports both initial playback and seeking', () async {
     final file = p('Sample + song.mp4');
     final bytes = List.generate(256, (i) => i);
@@ -323,6 +334,10 @@ void main() {
     }
     expect(hits, isNotEmpty, reason: 'search did not index $token in time');
     expect(hits.any((h) => h.path.contains(token)), isTrue);
+    final nested = await client.search(workDir, token);
+    expect(nested.single.path, '$token.txt');
+    await client.makeDirectory(p('other'));
+    expect(await client.search(p('other'), token), isEmpty);
   });
 
   test('share create / list / delete lifecycle', () async {

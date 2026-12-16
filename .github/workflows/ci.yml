@@ -1,85 +1,105 @@
 name: CI
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
+    branches: [main]
+  workflow_call:
 
-# Cancel superseded runs on the same ref.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.44.4
 
 jobs:
-  # Fast PR gate: static analysis + unit/widget tests. No server needed.
   unit:
-    runs-on: ubuntu-latest
+    name: Analyze and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          flutter-version: 3.44.4
-          channel: stable
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test --exclude-tags integration --coverage  # integration is skip-by-default too
-
-      - name: Coverage summary
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub --exclude-tags integration --coverage
+      - name: Summarize coverage
         run: |
-          # lcov.info: LF = lines found, LH = lines hit, per source file.
           awk -F: '
             /^LF:/ { lf += $2 }
             /^LH:/ { lh += $2 }
             END {
-              if (lf == 0) { print "no coverage data"; exit 1 }
-              printf "line coverage: %.1f%% (%d/%d lines)\n", 100*lh/lf, lh, lf
-            }' coverage/lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v7
+              if (!lf) exit 1
+              printf "Line coverage %.1f%% (%d/%d lines)\n", 100*lh/lf, lh, lf
+            }' coverage/lcov.info >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lcov
+          name: coverage
           path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 7
 
-  # End-to-end: run the integration-tagged API tests against a real quantum
-  # server (the official v1.4.0-stable release).
   integration:
-    runs-on: ubuntu-latest
-    env:
-      FB_TEST_URL: http://localhost:8080
+    name: Quantum ${{ matrix.quantum }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        quantum: ['1.4.0', '2.0.2']
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          flutter-version: 3.44.4
-          channel: stable
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      - run: make e2e
+        env:
+          FB_TEST_VERSION: ${{ matrix.quantum }}
 
-      - run: flutter pub get
-
-      - name: Start quantum test server
+  android:
+    name: Build Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Install Android build dependencies
         run: |
-          mkdir -p .quantum-test
-          ./tool/serve.sh run > .quantum-test/serve.log 2>&1 &
-          echo "$!" > .quantum-test/serve.pid
-
-      - name: Wait for server ready
-        run: |
-          for i in $(seq 1 60); do
-            if curl -fsS -o /dev/null "$FB_TEST_URL/" 2>/dev/null; then
-              echo "server ready"; exit 0
-            fi
-            sleep 1
-          done
-          echo "server did not come up"; cat .quantum-test/serve.log; exit 1
-
-      - name: Run integration tests
-        run: flutter test --tags integration --run-skipped
-
-      - name: Stop quantum test server
-        if: always()
-        run: kill "$(cat .quantum-test/serve.pid)" 2>/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - run: flutter pub get --enforce-lockfile
+      - name: Build ARM64 candidate without release credentials
+        run: flutter build apk --no-pub --release --target-platform android-arm64 --split-debug-info=build/symbols
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: android-candidate
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: android-symbols-${{ github.sha }}
+          path: |
+            build/symbols/*.symbols
+            build/app/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 90

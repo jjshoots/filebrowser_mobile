@@ -13,7 +13,6 @@ import '../api/models.dart';
 import '../auth/auth_controller.dart';
 import '../data/local_tree.dart';
 import '../data/preferences_store.dart';
-import '../transfers/transfer_record.dart';
 import '../transfers/transfer_service.dart';
 import '../transfers/upload_source.dart';
 import 'ametsuyu_theme.dart';
@@ -76,6 +75,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   // resolves so the contextual app bar's 'select all' and the batch actions can
   // reach the items without re-reading the snapshot.
   List<FbResource> _visibleItems = const [];
+  FbResource? _sortedListing;
 
   // A choice the user opted to apply to every remaining conflict in one batch
   // ("apply to all"); reset before each move/copy run.
@@ -95,6 +95,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// a new key sorts ascending. Persists the choice so it survives app restart.
   void _applySort(SortKey key) {
     setState(() {
+      _sortedListing = null;
       if (_sortKey == key) {
         _sortAsc = !_sortAsc;
       } else {
@@ -154,8 +155,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _sortKey = sort.key;
     _sortAsc = sort.ascending;
     _listing = _client.listDirectory(_path);
-    // Rebuild the screen chrome (app bar / action bar) when selection changes.
-    _selection.addListener(_onSelectionChanged);
     _initShareIntake();
   }
 
@@ -176,14 +175,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
         .listen(_handleSharedFiles, onError: (_) {});
   }
 
-  void _onSelectionChanged() {
-    if (mounted) setState(() {});
-  }
-
   @override
   void dispose() {
     _shareSub?.cancel();
-    _selection.removeListener(_onSelectionChanged);
     _selection.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -196,6 +190,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (path != _path) _selection.exit();
     setState(() {
       _path = path;
+      _sortedListing = null;
+      _visibleItems = const [];
       _listing = _client.listDirectory(path);
     });
   }
@@ -211,7 +207,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// Opens search scoped to the current directory and dispatches the picked hit
   /// through the browser's own flows (navigate / view / actions), so all of the
   /// viewer/action wiring stays in one place. Result paths from the server are
-  /// relative to the source root; [SearchScreen] resolves them to absolute paths.
+  /// relative to the search folder. [SearchScreen] resolves them to absolute paths.
   Future<void> _openSearch() async {
     final pick = await Navigator.of(context).push<SearchPick>(
       MaterialPageRoute(
@@ -370,8 +366,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   /// The selected paths resolved against the visible listing, preserving the
   /// grid's display order.
   List<FbResource> _selectedResources() {
-    final sel = _selection.selected;
-    return _visibleItems.where((e) => sel.contains(e.path)).toList();
+    return _visibleItems.where((e) => _selection.isSelected(e.path)).toList();
   }
 
   Future<void> _deleteSelected() async {
@@ -999,9 +994,24 @@ class _BrowserScreenState extends State<BrowserScreen> {
   // --- build -----------------------------------------------------------------
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ChangeNotifierProvider.value(
+        value: _selection,
+        child: FutureBuilder<FbResource>(
+          future: _listing,
+          builder: _buildBrowser,
+        ),
+      );
+
+  Widget _buildBrowser(BuildContext context, AsyncSnapshot<FbResource> snap) {
+    // FutureBuilder retains the previous folder while the next one loads.
+    final waiting = snap.connectionState == ConnectionState.waiting;
+    final listing = waiting ? null : snap.data;
+    if (!identical(listing, _sortedListing)) {
+      _sortedListing = listing;
+      _visibleItems = listing?.sortedBy(_sortKey, _sortAsc) ?? const [];
+    }
     final user = context.read<AuthController>().user;
-    final selecting = _selection.active;
+    final selecting = context.select((SelectionController s) => s.active);
     final showCreate = user != null && user.createPermission != false;
     return PopScope(
       canPop: !selecting && _tab == 0 && _path == '/',
@@ -1019,18 +1029,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
         appBar: _tab != 0
             ? null
             : selecting
-                ? _selectionAppBar(context)
+                ? PreferredSize(
+                    preferredSize: const Size.fromHeight(76),
+                    child: Consumer<SelectionController>(
+                      builder: (context, _, __) => _selectionAppBar(context),
+                    ),
+                  )
                 : _searchBar(user),
         body: IndexedStack(
           index: _tab == 0 ? 0 : 1,
           children: [
-            _files(showCreate),
+            _files(showCreate, waiting, snap.error),
             if (_tab == 1) const TransfersScreen(),
             if (_tab == 2) SharesScreen(client: _client),
           ],
         ),
-        bottomNavigationBar:
-            selecting ? _selectionActionBar(context, user) : _navigationBar(),
+        bottomNavigationBar: selecting
+            ? Selector<SelectionController, int>(
+                selector: (_, s) => s.count.clamp(0, 2),
+                builder: (context, _, __) => _selectionActionBar(context, user),
+              )
+            : _navigationBar(),
         floatingActionButton: _tab == 0 && !selecting && showCreate
             ? FloatingActionButton(
                 onPressed: _showCreateMenu,
@@ -1042,7 +1061,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  Widget _files(bool showCreate) {
+  Widget _files(bool showCreate, bool waiting, Object? error) {
+    final items = _visibleItems;
     return SafeArea(
       top: false,
       bottom: false,
@@ -1052,55 +1072,45 @@ class _BrowserScreenState extends State<BrowserScreen> {
           // FutureBuilder displays any error from the same request.
           await _listing.then<void>((_) {}, onError: (Object _) {});
         },
-        child: FutureBuilder<FbResource>(
-          future: _listing,
-          builder: (context, snap) {
-            final waiting = snap.connectionState == ConnectionState.waiting;
-            final items =
-                snap.data?.sortedBy(_sortKey, _sortAsc) ?? const <FbResource>[];
-            _visibleItems = waiting ? const [] : items;
-            return CustomScrollView(
-              key: PageStorageKey((_path, _grid)),
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(child: _folderHeader()),
-                if (waiting)
-                  const SliverToBoxAdapter(child: LinearProgressIndicator())
-                else if (snap.hasError)
-                  SliverFillRemaining(
-                    child: CopyableErrorView(
-                      message: snap.error.toString(),
-                      onRetry: () => _open(_path),
-                    ),
-                  )
-                else if (items.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(
-                        child: EmptyState(
-                      icon: Icons.folder_open_rounded,
-                      title: _loc.browserEmptyFolder,
-                      hint: showCreate ? _loc.emptyFolderHint : null,
-                    )),
-                  )
-                else
-                  SliverPadding(
-                    padding:
-                        EdgeInsets.fromLTRB(16, 4, 16, showCreate ? 96 : 16),
-                    sliver: ResourceView(
-                      grid: _grid,
-                      items: items,
-                      client: _client,
-                      selection: _selection.active ? _selection.selected : null,
-                      onTap: (item) => _handleTap(item, items),
-                      onLongPress: _handleLongPress,
-                      onActions: _showActions,
-                    ),
-                  ),
-              ],
-            );
-          },
+        child: CustomScrollView(
+          key: PageStorageKey((_path, _grid)),
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(child: _folderHeader()),
+            if (waiting)
+              const SliverToBoxAdapter(child: LinearProgressIndicator())
+            else if (error != null)
+              SliverFillRemaining(
+                child: CopyableErrorView(
+                  message: error.toString(),
+                  onRetry: () => _open(_path),
+                ),
+              )
+            else if (items.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                    child: EmptyState(
+                  icon: Icons.folder_open_rounded,
+                  title: _loc.browserEmptyFolder,
+                  hint: showCreate ? _loc.emptyFolderHint : null,
+                )),
+              )
+            else
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, showCreate ? 96 : 16),
+                sliver: ResourceView(
+                  grid: _grid,
+                  items: items,
+                  client: _client,
+                  selecting: _selection.active,
+                  onTap: (item) => _handleTap(item, items),
+                  onLongPress: _handleLongPress,
+                  onActions: _showActions,
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -1301,11 +1311,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
           label: loc.breadcrumbsRoot,
         ),
         NavigationDestination(
-          icon: StreamBuilder<List<TransferRecord>>(
-            stream: _transfers.records,
-            initialData: _transfers.current,
-            builder: (context, snap) {
-              final count = activeTransferCount(snap.data ?? const []);
+          icon: ValueListenableBuilder<int>(
+            valueListenable: _transfers.activeCount,
+            builder: (context, count, _) {
               return Badge.count(
                 count: count,
                 isLabelVisible: count > 0,
@@ -1337,9 +1345,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         IconButton(
           tooltip: allSelected ? loc.browserDeselectAll : loc.browserSelectAll,
           icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
-          onPressed: () => allSelected
-              ? _selection.clear()
-              : _selection.selectAll(_visibleItems.map((e) => e.path)),
+          onPressed: total == 0
+              ? null
+              : () => allSelected
+                  ? _selection.clear()
+                  : _selection.selectAll(_visibleItems.map((e) => e.path)),
         ),
       ],
     );

@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../api/models.dart';
+import 'selection_controller.dart';
 
 /// Both layouts share activation, selection, and file actions.
 class ResourceView extends StatelessWidget {
@@ -12,7 +14,7 @@ class ResourceView extends StatelessWidget {
     required this.grid,
     required this.items,
     required this.client,
-    required this.selection,
+    required this.selecting,
     required this.onTap,
     required this.onLongPress,
     required this.onActions,
@@ -21,7 +23,7 @@ class ResourceView extends StatelessWidget {
   final bool grid;
   final List<FbResource> items;
   final FileBrowserClient client;
-  final Set<String>? selection;
+  final bool selecting;
   final ValueChanged<FbResource> onTap;
   final ValueChanged<FbResource> onLongPress;
   final ValueChanged<FbResource> onActions;
@@ -55,15 +57,22 @@ class ResourceView extends StatelessWidget {
   }
 
   Widget _tile(BuildContext context, int index) {
+    if (!selecting) return _content(context, index, false);
+    return Selector<SelectionController, bool>(
+      selector: (_, s) => s.isSelected(items[index].path),
+      builder: (context, selected, _) => _content(context, index, selected),
+    );
+  }
+
+  Widget _content(BuildContext context, int index, bool selected) {
     final item = items[index];
-    final selected = selection?.contains(item.path) ?? false;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final label = Text(item.name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: grid ? theme.textTheme.titleSmall : theme.textTheme.titleMedium);
-    final action = selection == null
+    final action = !selecting
         ? IconButton(
             tooltip: AppLocalizations.of(context).itemActions(item.name),
             icon: const Icon(Icons.more_vert_rounded),
@@ -76,9 +85,9 @@ class ResourceView extends StatelessWidget {
                 color: selected ? colors.primary : colors.outline),
           );
     final preview = FilePreview(item: item, client: client, large: grid);
-    final modified = item.modifiedAt?.toLocal();
+    final modified = grid ? null : item.modifiedAt?.toLocal();
     final details = [
-      if (!item.isDir) formatBytes(item.size),
+      if (!grid && !item.isDir) formatBytes(item.size),
       if (modified != null)
         MaterialLocalizations.of(context).formatMediumDate(modified),
     ];
