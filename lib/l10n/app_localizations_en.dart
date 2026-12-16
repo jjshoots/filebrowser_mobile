@@ -647,6 +647,312 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sharesCopyLink => 'Copy link';
 
   @override
+  String get healthTab => 'Health';
+
+  @override
+  String get healthTitle => 'NAS health';
+
+  @override
+  String get healthEmpty => 'Monitor your NAS';
+
+  @override
+  String get healthSetup => 'Connect monitor';
+
+  @override
+  String get healthSetupHint =>
+      'Check drives, CPU, and memory with a private NAS monitor. Ask your server administrator for its HTTPS address and read-only token. File browsing works without it.';
+
+  @override
+  String get healthSettings => 'Monitor settings';
+
+  @override
+  String get healthAddress => 'Monitor HTTPS address';
+
+  @override
+  String get healthKey => 'Read-only token';
+
+  @override
+  String get healthSecretHint =>
+      'Use a dedicated monitor token. Never enter an administrator password or a FileBrowser token.';
+
+  @override
+  String get healthTemporary => 'This connection lasts until you sign out.';
+
+  @override
+  String get healthSave => 'Connect';
+
+  @override
+  String get healthDisconnect => 'Disconnect';
+
+  @override
+  String get healthValidation =>
+      'Enter an HTTPS address and a valid read-only token with at least 32 characters.';
+
+  @override
+  String get healthDenied =>
+      'The monitor rejected this token. Check your connection settings.';
+
+  @override
+  String get healthUnavailable =>
+      'Can’t reach the monitor. Check your private network and try again.';
+
+  @override
+  String get healthInvalid => 'The monitor returned an unsupported report.';
+
+  @override
+  String get healthStorage => 'Can’t access your saved monitor settings.';
+
+  @override
+  String get healthStale => 'Out of date';
+
+  @override
+  String get healthUnknown => 'Unavailable';
+
+  @override
+  String get healthPartial => 'Some drive readings are unavailable.';
+
+  @override
+  String get healthNoDrives => 'No physical drive readings available.';
+
+  @override
+  String get healthDrives => 'Physical drives';
+
+  @override
+  String get healthPools => 'ZFS pools';
+
+  @override
+  String get poolOnline => 'Online';
+
+  @override
+  String get poolDegraded => 'Degraded';
+
+  @override
+  String get poolFaulted => 'Faulted';
+
+  @override
+  String get poolRemoved => 'Removed';
+
+  @override
+  String get poolOffline => 'Offline';
+
+  @override
+  String get poolSuspended => 'Suspended';
+
+  @override
+  String get poolAvailable => 'Available';
+
+  @override
+  String get poolInUse => 'In use';
+
+  @override
+  String get poolCheck => 'Check pool';
+
+  @override
+  String get poolState => 'Pool state';
+
+  @override
+  String get poolFree => 'Free space';
+
+  @override
+  String get poolFragmentation => 'Fragmentation';
+
+  @override
+  String get poolErrors => 'Pool errors';
+
+  @override
+  String get poolDataErrors => 'Data errors';
+
+  @override
+  String get poolReadErrors => 'Read errors';
+
+  @override
+  String get poolWriteErrors => 'Write errors';
+
+  @override
+  String get poolChecksumErrors => 'Checksum errors';
+
+  @override
+  String get poolScrub => 'Scrub';
+
+  @override
+  String get poolResilver => 'Resilver';
+
+  @override
+  String get poolLastScan => 'Last scan';
+
+  @override
+  String get poolScanning => 'In progress';
+
+  @override
+  String get poolPaused => 'Paused';
+
+  @override
+  String get poolFinished => 'Completed';
+
+  @override
+  String get poolCanceled => 'Canceled';
+
+  @override
+  String get poolExamined => 'Scanned';
+
+  @override
+  String get poolRepaired => 'Repaired';
+
+  @override
+  String get poolResilvered => 'Resilvered';
+
+  @override
+  String get poolScanErrors => 'Scan errors';
+
+  @override
+  String get poolStarted => 'Started';
+
+  @override
+  String get poolEnded => 'Ended';
+
+  @override
+  String get poolMembers => 'Pool devices';
+
+  @override
+  String get poolMirror => 'Mirror';
+
+  @override
+  String get poolCache => 'Cache';
+
+  @override
+  String get poolSpare => 'Spare';
+
+  @override
+  String get poolLog => 'Log';
+
+  @override
+  String get poolSpecial => 'Special';
+
+  @override
+  String get poolDedup => 'Deduplication';
+
+  @override
+  String get poolData => 'Data';
+
+  @override
+  String poolDeviceErrors(String read, String write, String checksum) {
+    return 'Read $read · Write $write · Checksum $checksum';
+  }
+
+  @override
+  String poolSlowIos(String count) {
+    return 'Slow operations $count';
+  }
+
+  @override
+  String get healthAbout => 'About this NAS';
+
+  @override
+  String get healthCpu => 'CPU';
+
+  @override
+  String get healthRam => 'RAM';
+
+  @override
+  String get healthOs => 'Operating system';
+
+  @override
+  String get healthUptime => 'Uptime';
+
+  @override
+  String get healthHardware => 'Hardware';
+
+  @override
+  String get healthProcessor => 'Processor';
+
+  @override
+  String get healthModel => 'Model';
+
+  @override
+  String get healthRole => 'Role';
+
+  @override
+  String get healthCapacity => 'Capacity';
+
+  @override
+  String get healthTemperature => 'Temperature';
+
+  @override
+  String get healthHours => 'Power-on hours';
+
+  @override
+  String healthHourCount(String hours) {
+    return '$hours h';
+  }
+
+  @override
+  String get healthDiagnostics => 'Diagnostics';
+
+  @override
+  String get healthErrors => 'Logged errors';
+
+  @override
+  String get healthSelfTest => 'Last self-test';
+
+  @override
+  String get healthWear => 'Endurance used';
+
+  @override
+  String get healthReallocated => 'Reallocated sectors';
+
+  @override
+  String get healthPending => 'Pending sectors';
+
+  @override
+  String get healthUncorrectable => 'Offline uncorrectable';
+
+  @override
+  String get healthCrc => 'CRC errors';
+
+  @override
+  String get healthDefects => 'Grown defects';
+
+  @override
+  String get healthSmart => 'SMART';
+
+  @override
+  String get healthWarning => 'Check drive';
+
+  @override
+  String get healthFailed => 'SMART failed';
+
+  @override
+  String get healthPassed => 'SMART passed';
+
+  @override
+  String get healthNoSmart => 'SMART unavailable';
+
+  @override
+  String healthUpdated(String time) {
+    return 'Updated $time';
+  }
+
+  @override
+  String healthCores(String used, String total) {
+    return '$used of $total logical CPUs';
+  }
+
+  @override
+  String healthMemory(String used, String total) {
+    return '$used of $total';
+  }
+
+  @override
+  String healthTestAt(String result, String hours) {
+    return '$result at $hours h';
+  }
+
+  @override
+  String healthRunTime(String days, String hours, String minutes) {
+    return '${days}d ${hours}h ${minutes}m';
+  }
+
+  @override
   String get statusTitle => 'Status';
 
   @override

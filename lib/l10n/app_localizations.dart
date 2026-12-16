@@ -1134,6 +1134,576 @@ abstract class AppLocalizations {
   /// **'Copy link'**
   String get sharesCopyLink;
 
+  /// No description provided for @healthTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Health'**
+  String get healthTab;
+
+  /// No description provided for @healthTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'NAS health'**
+  String get healthTitle;
+
+  /// No description provided for @healthEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Monitor your NAS'**
+  String get healthEmpty;
+
+  /// No description provided for @healthSetup.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect monitor'**
+  String get healthSetup;
+
+  /// No description provided for @healthSetupHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check drives, CPU, and memory with a private NAS monitor. Ask your server administrator for its HTTPS address and read-only token. File browsing works without it.'**
+  String get healthSetupHint;
+
+  /// No description provided for @healthSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Monitor settings'**
+  String get healthSettings;
+
+  /// No description provided for @healthAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Monitor HTTPS address'**
+  String get healthAddress;
+
+  /// No description provided for @healthKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Read-only token'**
+  String get healthKey;
+
+  /// No description provided for @healthSecretHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Use a dedicated monitor token. Never enter an administrator password or a FileBrowser token.'**
+  String get healthSecretHint;
+
+  /// No description provided for @healthTemporary.
+  ///
+  /// In en, this message translates to:
+  /// **'This connection lasts until you sign out.'**
+  String get healthTemporary;
+
+  /// No description provided for @healthSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get healthSave;
+
+  /// No description provided for @healthDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect'**
+  String get healthDisconnect;
+
+  /// No description provided for @healthValidation.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS address and a valid read-only token with at least 32 characters.'**
+  String get healthValidation;
+
+  /// No description provided for @healthDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'The monitor rejected this token. Check your connection settings.'**
+  String get healthDenied;
+
+  /// No description provided for @healthUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t reach the monitor. Check your private network and try again.'**
+  String get healthUnavailable;
+
+  /// No description provided for @healthInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'The monitor returned an unsupported report.'**
+  String get healthInvalid;
+
+  /// No description provided for @healthStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t access your saved monitor settings.'**
+  String get healthStorage;
+
+  /// No description provided for @healthStale.
+  ///
+  /// In en, this message translates to:
+  /// **'Out of date'**
+  String get healthStale;
+
+  /// No description provided for @healthUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get healthUnknown;
+
+  /// No description provided for @healthPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Some drive readings are unavailable.'**
+  String get healthPartial;
+
+  /// No description provided for @healthNoDrives.
+  ///
+  /// In en, this message translates to:
+  /// **'No physical drive readings available.'**
+  String get healthNoDrives;
+
+  /// No description provided for @healthDrives.
+  ///
+  /// In en, this message translates to:
+  /// **'Physical drives'**
+  String get healthDrives;
+
+  /// No description provided for @healthPools.
+  ///
+  /// In en, this message translates to:
+  /// **'ZFS pools'**
+  String get healthPools;
+
+  /// No description provided for @poolOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'Online'**
+  String get poolOnline;
+
+  /// No description provided for @poolDegraded.
+  ///
+  /// In en, this message translates to:
+  /// **'Degraded'**
+  String get poolDegraded;
+
+  /// No description provided for @poolFaulted.
+  ///
+  /// In en, this message translates to:
+  /// **'Faulted'**
+  String get poolFaulted;
+
+  /// No description provided for @poolRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed'**
+  String get poolRemoved;
+
+  /// No description provided for @poolOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get poolOffline;
+
+  /// No description provided for @poolSuspended.
+  ///
+  /// In en, this message translates to:
+  /// **'Suspended'**
+  String get poolSuspended;
+
+  /// No description provided for @poolAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Available'**
+  String get poolAvailable;
+
+  /// No description provided for @poolInUse.
+  ///
+  /// In en, this message translates to:
+  /// **'In use'**
+  String get poolInUse;
+
+  /// No description provided for @poolCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check pool'**
+  String get poolCheck;
+
+  /// No description provided for @poolState.
+  ///
+  /// In en, this message translates to:
+  /// **'Pool state'**
+  String get poolState;
+
+  /// No description provided for @poolFree.
+  ///
+  /// In en, this message translates to:
+  /// **'Free space'**
+  String get poolFree;
+
+  /// No description provided for @poolFragmentation.
+  ///
+  /// In en, this message translates to:
+  /// **'Fragmentation'**
+  String get poolFragmentation;
+
+  /// No description provided for @poolErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Pool errors'**
+  String get poolErrors;
+
+  /// No description provided for @poolDataErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Data errors'**
+  String get poolDataErrors;
+
+  /// No description provided for @poolReadErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Read errors'**
+  String get poolReadErrors;
+
+  /// No description provided for @poolWriteErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Write errors'**
+  String get poolWriteErrors;
+
+  /// No description provided for @poolChecksumErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Checksum errors'**
+  String get poolChecksumErrors;
+
+  /// No description provided for @poolScrub.
+  ///
+  /// In en, this message translates to:
+  /// **'Scrub'**
+  String get poolScrub;
+
+  /// No description provided for @poolResilver.
+  ///
+  /// In en, this message translates to:
+  /// **'Resilver'**
+  String get poolResilver;
+
+  /// No description provided for @poolLastScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Last scan'**
+  String get poolLastScan;
+
+  /// No description provided for @poolScanning.
+  ///
+  /// In en, this message translates to:
+  /// **'In progress'**
+  String get poolScanning;
+
+  /// No description provided for @poolPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get poolPaused;
+
+  /// No description provided for @poolFinished.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed'**
+  String get poolFinished;
+
+  /// No description provided for @poolCanceled.
+  ///
+  /// In en, this message translates to:
+  /// **'Canceled'**
+  String get poolCanceled;
+
+  /// No description provided for @poolExamined.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanned'**
+  String get poolExamined;
+
+  /// No description provided for @poolRepaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Repaired'**
+  String get poolRepaired;
+
+  /// No description provided for @poolResilvered.
+  ///
+  /// In en, this message translates to:
+  /// **'Resilvered'**
+  String get poolResilvered;
+
+  /// No description provided for @poolScanErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan errors'**
+  String get poolScanErrors;
+
+  /// No description provided for @poolStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Started'**
+  String get poolStarted;
+
+  /// No description provided for @poolEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Ended'**
+  String get poolEnded;
+
+  /// No description provided for @poolMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Pool devices'**
+  String get poolMembers;
+
+  /// No description provided for @poolMirror.
+  ///
+  /// In en, this message translates to:
+  /// **'Mirror'**
+  String get poolMirror;
+
+  /// No description provided for @poolCache.
+  ///
+  /// In en, this message translates to:
+  /// **'Cache'**
+  String get poolCache;
+
+  /// No description provided for @poolSpare.
+  ///
+  /// In en, this message translates to:
+  /// **'Spare'**
+  String get poolSpare;
+
+  /// No description provided for @poolLog.
+  ///
+  /// In en, this message translates to:
+  /// **'Log'**
+  String get poolLog;
+
+  /// No description provided for @poolSpecial.
+  ///
+  /// In en, this message translates to:
+  /// **'Special'**
+  String get poolSpecial;
+
+  /// No description provided for @poolDedup.
+  ///
+  /// In en, this message translates to:
+  /// **'Deduplication'**
+  String get poolDedup;
+
+  /// No description provided for @poolData.
+  ///
+  /// In en, this message translates to:
+  /// **'Data'**
+  String get poolData;
+
+  /// No description provided for @poolDeviceErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Read {read} · Write {write} · Checksum {checksum}'**
+  String poolDeviceErrors(String read, String write, String checksum);
+
+  /// No description provided for @poolSlowIos.
+  ///
+  /// In en, this message translates to:
+  /// **'Slow operations {count}'**
+  String poolSlowIos(String count);
+
+  /// No description provided for @healthAbout.
+  ///
+  /// In en, this message translates to:
+  /// **'About this NAS'**
+  String get healthAbout;
+
+  /// No description provided for @healthCpu.
+  ///
+  /// In en, this message translates to:
+  /// **'CPU'**
+  String get healthCpu;
+
+  /// No description provided for @healthRam.
+  ///
+  /// In en, this message translates to:
+  /// **'RAM'**
+  String get healthRam;
+
+  /// No description provided for @healthOs.
+  ///
+  /// In en, this message translates to:
+  /// **'Operating system'**
+  String get healthOs;
+
+  /// No description provided for @healthUptime.
+  ///
+  /// In en, this message translates to:
+  /// **'Uptime'**
+  String get healthUptime;
+
+  /// No description provided for @healthHardware.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware'**
+  String get healthHardware;
+
+  /// No description provided for @healthProcessor.
+  ///
+  /// In en, this message translates to:
+  /// **'Processor'**
+  String get healthProcessor;
+
+  /// No description provided for @healthModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Model'**
+  String get healthModel;
+
+  /// No description provided for @healthRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Role'**
+  String get healthRole;
+
+  /// No description provided for @healthCapacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Capacity'**
+  String get healthCapacity;
+
+  /// No description provided for @healthTemperature.
+  ///
+  /// In en, this message translates to:
+  /// **'Temperature'**
+  String get healthTemperature;
+
+  /// No description provided for @healthHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Power-on hours'**
+  String get healthHours;
+
+  /// No description provided for @healthHourCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours} h'**
+  String healthHourCount(String hours);
+
+  /// No description provided for @healthDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostics'**
+  String get healthDiagnostics;
+
+  /// No description provided for @healthErrors.
+  ///
+  /// In en, this message translates to:
+  /// **'Logged errors'**
+  String get healthErrors;
+
+  /// No description provided for @healthSelfTest.
+  ///
+  /// In en, this message translates to:
+  /// **'Last self-test'**
+  String get healthSelfTest;
+
+  /// No description provided for @healthWear.
+  ///
+  /// In en, this message translates to:
+  /// **'Endurance used'**
+  String get healthWear;
+
+  /// No description provided for @healthReallocated.
+  ///
+  /// In en, this message translates to:
+  /// **'Reallocated sectors'**
+  String get healthReallocated;
+
+  /// No description provided for @healthPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending sectors'**
+  String get healthPending;
+
+  /// No description provided for @healthUncorrectable.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline uncorrectable'**
+  String get healthUncorrectable;
+
+  /// No description provided for @healthCrc.
+  ///
+  /// In en, this message translates to:
+  /// **'CRC errors'**
+  String get healthCrc;
+
+  /// No description provided for @healthDefects.
+  ///
+  /// In en, this message translates to:
+  /// **'Grown defects'**
+  String get healthDefects;
+
+  /// No description provided for @healthSmart.
+  ///
+  /// In en, this message translates to:
+  /// **'SMART'**
+  String get healthSmart;
+
+  /// No description provided for @healthWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Check drive'**
+  String get healthWarning;
+
+  /// No description provided for @healthFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'SMART failed'**
+  String get healthFailed;
+
+  /// No description provided for @healthPassed.
+  ///
+  /// In en, this message translates to:
+  /// **'SMART passed'**
+  String get healthPassed;
+
+  /// No description provided for @healthNoSmart.
+  ///
+  /// In en, this message translates to:
+  /// **'SMART unavailable'**
+  String get healthNoSmart;
+
+  /// No description provided for @healthUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated {time}'**
+  String healthUpdated(String time);
+
+  /// No description provided for @healthCores.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} of {total} logical CPUs'**
+  String healthCores(String used, String total);
+
+  /// No description provided for @healthMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} of {total}'**
+  String healthMemory(String used, String total);
+
+  /// No description provided for @healthTestAt.
+  ///
+  /// In en, this message translates to:
+  /// **'{result} at {hours} h'**
+  String healthTestAt(String result, String hours);
+
+  /// No description provided for @healthRunTime.
+  ///
+  /// In en, this message translates to:
+  /// **'{days}d {hours}h {minutes}m'**
+  String healthRunTime(String days, String hours, String minutes);
+
   /// Status screen title and overflow menu item
   ///
   /// In en, this message translates to:

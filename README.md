@@ -50,9 +50,12 @@ To require an unlock again, open the account menu and choose **Lock**. To remove
 | Share a link | Choose **Share link** for a file or folder. Set a password or expiration, then manage the link in **Links**. |
 | Send a copy | Select files and share them through another Android app. You can also share files into Ametsuyu Files to upload them. |
 | Check an upload | Open **Transfers** to view progress or retry a failed transfer. Return to **Files** without losing your place. |
+| Check NAS health | [Connect a private monitor](#set-up-nas-health) to view CPU, RAM, and physical drive readings in **Health**. |
 
 Each drive corresponds to a Quantum source. If you select **Remember me**, the app reopens your last drive after sign-in.
 Switching drives keeps pending transfers on their original drive.
+
+### Display preferences
 
 The app remembers your layout and sort order. It supports light and dark themes and requests the highest refresh rate at your screen resolution.
 
@@ -72,9 +75,59 @@ The integration suite covers Quantum 1.4.0 and 2.0.2.
 If your server rejects a search with HTTP 400, the app searches filenames in the open folder and shows the narrower scope.
 If your token omits modify permission, the app disables rename, move, and delete. Your server controls upload access.
 
+## Set up NAS health
+
+**Health** shows the storage host and its physical drives. Several FileBrowser sources can share one disk.
+To check space on a FileBrowser source, open **Status** from the account menu.
+Files, transfers, and links work without a monitor.
+
+### Connect your phone
+
+Ask your NAS administrator for the monitor's private HTTPS address and read-only token.
+If you manage the NAS yourself, [deploy the private monitor](#deploy-the-private-monitor) first.
+
+> [!WARNING]
+> Use only the dedicated monitor token. Never enter a FileBrowser token or an administrator password in **Health**.
+
+1. Connect your phone to the monitor's private network, such as your Tailscale network.
+2. In Ametsuyu Files, open **Health** and tap **Connect monitor**.
+3. In **Monitor HTTPS address**, enter the base address or the full endpoint, such as `https://monitor.example.com/v1/health`.
+4. In **Read-only token**, paste the token without the `Bearer` prefix.
+5. Tap **Connect**. The app verifies the connection before saving it.
+
+Check the update time, CPU usage, and RAM usage. Under **Physical drives**, tap a drive to see its SMART results, temperature, and diagnostics.
+The app refreshes every 30 seconds while you view **Health**. You can also pull to refresh.
+
+If the monitor reports **ZFS pools**, tap a pool to check space, fragmentation, and the most recent scrub or resilver.
+**Pool errors** shows data, read, write, and checksum errors. **Pool devices** lists individual mirror members and cache devices.
+An online pool can still have device errors. Expand **Check pool** to see which counters need attention.
+
+If you select **Remember me** at sign-in, the app saves the connection in Android secure storage.
+Otherwise, the connection lasts for that session. To remove it from the phone, tap **Monitor settings** > **Disconnect**.
+
+### Deploy the private monitor
+
+The [Linux deployment guide](tool/health/README.md) includes the collector, token generation, and web server commands.
+You need Python 3.10 or later, `lsblk`, `smartctl`, and a private HTTPS proxy.
+
+1. On the storage host, schedule [the collector](tool/health/collect.py) to run every minute. Keep its snapshot outside shared folders.
+2. Create a dedicated token for [the monitor](tool/health/monitor.py). Run the monitor as an unprivileged account with read access to the snapshot and token.
+3. Bind the monitor to loopback. Through the private proxy, allow only `GET /v1/health` from approved devices. Forward the `Authorization` header without logging it.
+4. From an approved device, [verify that the endpoint returns `401 Unauthorized` without a token](tool/health/README.md#verify-access-and-connect-a-phone).
+5. Share the HTTPS address and token through a private channel. Connect the phone and confirm that the sample time advances.
+
+### Troubleshoot the connection
+
+| What you see | What to check |
+| --- | --- |
+| The app can't reach the monitor | Check the private network and HTTPS certificate. Use the final URL because the app refuses redirects. |
+| The monitor rejects the token | In **Monitor settings**, enter the dedicated token again. Check that the proxy forwards the `Authorization` header. |
+| **Out of date** | Check the collector schedule, host clock, and network. The collector reuses drive readings for five minutes. |
+| **Unavailable** | Check whether the drive supports the reading or is in standby. Missing readings don't confirm drive health. |
+
 ## Development and testing
 
-Use Flutter 3.44.4, Dart 3.12, JDK 17, and the Android SDK.
+Use Flutter 3.44.4, Dart 3.12, Python 3.10 or later, JDK 17, and the Android SDK.
 The [CI workflow](.github/workflows/ci.yml) lists the Android platform, build tools, and NDK versions.
 
 ```bash
@@ -84,7 +137,7 @@ make e2e FB_TEST_VERSION=2.0.2
 flutter run
 ```
 
-`make ci` checks dependencies, analyzes the app, and runs unit and widget tests.
+`make ci` checks dependencies, analyzes the app, and runs the app and monitor tests.
 Each `make e2e` command verifies the Quantum binary, starts a local server with sample files, runs the integration tests, and stops the server.
 To use a different port, add `FB_TEST_PORT=18080` to the command.
 

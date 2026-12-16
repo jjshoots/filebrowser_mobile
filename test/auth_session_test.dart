@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
+import 'package:filebrowser_mobile/src/api/health.dart';
 import 'package:filebrowser_mobile/src/api/models.dart';
 import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/auth/secure_store.dart';
@@ -110,6 +111,41 @@ void main() {
         password: 'sample',
         rememberMe: remember,
       );
+
+  test('health connection follows a saved account across drives and lock',
+      () async {
+    final auth = launch();
+    await signIn(auth);
+    await auth.selectSource('books');
+    await auth.setHealthConnection(
+        HealthConnection('https://health.example.org', 'r' * 40));
+    await auth.selectSource('photos');
+    expect((await auth.healthConnection())?.token, 'r' * 40);
+    expect(await vault.readHealth('https://other.example.org', 'Sam'), isNull);
+    expect(await vault.readHealth('https://demo.example.com', 'Other'), isNull);
+    await auth.signOut();
+    expect(await auth.healthConnection(), isNull);
+    device.unlocked = true;
+    expect(await auth.unlockWithBiometrics(), isTrue);
+    expect(
+        (await auth.healthConnection())?.baseUrl, 'https://health.example.org');
+    await auth.signOut(forget: true);
+    expect(await vault.readHealth('https://demo.example.com', 'Sam'), isNull);
+  });
+
+  test('temporary health connection stays in memory until sign-out', () async {
+    final auth = launch();
+    await signIn(auth, remember: false);
+    await auth.selectSource('books');
+    await auth.setHealthConnection(
+        HealthConnection('https://health.example.org', 'r' * 40));
+    expect((await auth.healthConnection())?.token, 'r' * 40);
+    expect(await vault.readHealth('https://demo.example.com', 'Sam'), isNull);
+    await auth.signOut();
+    await signIn(auth, remember: false);
+    await auth.selectSource('books');
+    expect(await auth.healthConnection(), isNull);
+  });
 
   test('remembered login restores token and source without a prompt', () async {
     final first = launch();

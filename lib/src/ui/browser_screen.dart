@@ -20,6 +20,7 @@ import 'batch_ops.dart';
 import 'breadcrumbs.dart';
 import 'destination_picker.dart';
 import 'error_display.dart';
+import 'health_screen.dart';
 import 'image_gallery_screen.dart';
 import 'item_actions.dart';
 import 'login_screen.dart';
@@ -1123,6 +1124,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
             _files(showCreate, waiting, snap.error),
             if (_tab == 1) const TransfersScreen(),
             if (_tab == 2) SharesScreen(client: _client),
+            if (_tab == 3) HealthScreen(onOpenStatus: _openStatus),
           ],
         ),
         bottomNavigationBar: selecting
@@ -1467,6 +1469,11 @@ class _BrowserScreenState extends State<_DriveBrowser> {
         ),
         NavigationDestination(
             icon: const Icon(Icons.link_rounded), label: loc.linksTab),
+        NavigationDestination(
+          icon: const Icon(Icons.monitor_heart_outlined),
+          selectedIcon: const Icon(Icons.monitor_heart_rounded),
+          label: loc.healthTab,
+        ),
       ],
     );
   }

@@ -255,6 +255,22 @@ void main() {
     expect(video.headers['Authorization'], 'Bearer tok');
   });
 
+  testWidgets('Health works without setup and Back preserves the folder',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 650);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await openApp(tester);
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Health'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect monitor'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Rain.txt'), findsOneWidget);
+  });
+
   testWidgets('back from links returns to the same folder after changing tabs',
       (tester) async {
     await openApp(tester);

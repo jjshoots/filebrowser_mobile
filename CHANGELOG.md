@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0
+
+- Open **Health** to check NAS CPU and RAM usage, uptime, hardware, and operating system.
+- Expand a ZFS pool to inspect capacity, device states, errors, and scrub or resilver progress.
+- Expand a physical drive to see its role, model, temperature, power-on hours, SMART results, and available error and wear counters.
+- Check the sample time and see when readings are out of date or unavailable.
+- Use a separate read-only token for monitoring. The app verifies the connection before saving it.
+
+Health requires an optional [private monitor](https://github.com/adacch1/ametsuyu-files/blob/v1.1.0/tool/health/README.md).
+You can keep using Files, Transfers, and Links without setting up a monitor.
+
+Before updating, finish any pending transfers. Android restarts the app during installation.
+
 ## 1.0.1
 
 - If your account has multiple drives, tap the drive name in **Files** to switch drives. A checkmark identifies the current drive.
