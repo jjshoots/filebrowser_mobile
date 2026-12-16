@@ -118,6 +118,36 @@ void main() {
     expect(utf8.decode(got), 'quantum round trip $stamp');
   });
 
+  test('text preview accepts the exact limit and rejects growing files',
+      () async {
+    final file = p('preview.log');
+    await upload(file, utf8.encode('abcd'));
+    expect(await client.downloadBytes(file, maxBytes: 4), [97, 98, 99, 100]);
+    await expectLater(client.downloadBytes(file, maxBytes: 3),
+        throwsA(isA<PreviewTooLarge>()));
+    expect(await client.resourceExists(file), isTrue);
+    expect(await client.resourceExists(p('missing.log')), isFalse);
+  });
+
+  test('video URL supports both initial playback and seeking', () async {
+    final file = p('Sample + song.mp4');
+    final bytes = List.generate(256, (i) => i);
+    await upload(file, bytes);
+    final uri = client.rawDownloadUri(file);
+    expect(await download(uri), bytes);
+
+    final part = await raw.getUri<List<int>>(
+      uri,
+      options: Options(
+        headers: {...client.authHeaders, 'Range': 'bytes=176-199'},
+        responseType: ResponseType.bytes,
+      ),
+    );
+    expect(part.statusCode, 206);
+    expect(part.headers.value('Content-Range'), 'bytes 176-199/256');
+    expect(part.data, bytes.sublist(176, 200));
+  });
+
   test('chunked upload assembles sequential chunks into the file', () async {
     // Three uneven chunks; the server finalizes on the last one (see
     // FileBrowserClient.uploadChunk).
@@ -304,6 +334,10 @@ void main() {
     }
     expect(hits, isNotEmpty, reason: 'search did not index $token in time');
     expect(hits.any((h) => h.path.contains(token)), isTrue);
+    final nested = await client.search(workDir, token);
+    expect(nested.single.path, '$token.txt');
+    await client.makeDirectory(p('other'));
+    expect(await client.search(p('other'), token), isEmpty);
   });
 
   test('share create / list / delete lifecycle', () async {

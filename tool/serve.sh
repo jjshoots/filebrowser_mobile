@@ -1,26 +1,23 @@
 #!/usr/bin/env bash
-# Quantum test-server harness for the integration tests.
-#
-# Downloads the official filebrowser-quantum release (if absent), writes a
-# config, seeds a small data tree, and runs the server on :8080. All generated
-# artifacts live under the gitignored ./.quantum-test/ dir, so the working tree
-# stays clean.
-#
-# Usage:
-#   ./tool/serve.sh setup   # idempotent: fetch binary + write config + seed data
-#   ./tool/serve.sh run     # setup, then exec the server in the foreground
-#
-# Server: http://0.0.0.0:8080 (emulator: http://10.0.2.2:8080).
-# Admin creds: admin / admin12345 ; source name: files ; data: ./.quantum-test/fbdata
+# Run an isolated Quantum server with the sample files for integration tests.
+# Use FB_TEST_VERSION to choose the server and FB_TEST_PORT to choose the port.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$HERE/.quantum-test"
-BIN="$WORK/fb-official"
-CFG="$WORK/config.yaml"
-DATA="$WORK/fbdata"
+REL="${FB_TEST_VERSION:-1.4.0}"
 PORT="${FB_TEST_PORT:-8080}"
-REL="v1.4.0-stable"
+if ! [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PORT > 65535 )); then
+  echo "Use a test port from 1 to 65535." >&2
+  exit 2
+fi
+case "$REL" in
+  1.4.0|2.0.2) ;;
+  *) echo "Unsupported Quantum version." >&2; exit 2 ;;
+esac
+WORK="$HERE/.quantum-test/$REL"
+BIN="$WORK/fb-official"
+CFG="$WORK/config-$PORT.yaml"
+DATA="$WORK/fbdata"
 
 # Pick the release asset for this host (assets are named <os>-<arch>-filebrowser).
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -29,20 +26,30 @@ case "$(uname -m)" in
   x86_64|amd64)  arch="amd64" ;;
   *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
 esac
-URL="https://github.com/gtsteffaniak/filebrowser/releases/download/$REL/$os-$arch-filebrowser"
+URL="https://github.com/gtsteffaniak/filebrowser/releases/download/v$REL-stable/$os-$arch-filebrowser"
 
 setup() {
   mkdir -p "$WORK"
   if [ ! -x "$BIN" ]; then
-    echo "downloading official quantum $REL ..."
-    curl -sSL --max-time 300 -o "$BIN" "$URL"
-    chmod +x "$BIN"
+    echo "Downloading Quantum $REL"
+    curl -fsSL --retry 3 --max-time 300 -o "$BIN.part" "$URL"
+    mv "$BIN.part" "$BIN"
   fi
+  local digest
+  digest=$(awk -v key="$REL/$os-$arch" '$2 == key {print $1}' "$HERE/tool/quantum.sha256")
+  [[ -n "$digest" ]] || { echo "Missing checksum for $os-$arch." >&2; exit 1; }
+  printf '%s  %s\n' "$digest" "$BIN" | shasum -a 256 -c -
+  chmod +x "$BIN"
   if [ ! -f "$CFG" ]; then
+    local network=server
+    if [[ "$REL" == 2.* ]]; then network=http; fi
     cat > "$CFG" <<EOF
-server:
+$network:
+  listen: "127.0.0.1"
   port: $PORT
-  baseURL: "/"
+EOF
+    if [[ "$network" == http ]]; then echo 'server:' >> "$CFG"; fi
+    cat >> "$CFG" <<EOF
   sources:
     - path: "$DATA"
       name: "files"
@@ -54,15 +61,6 @@ auth:
       enabled: true
       minLength: 5
       signup: false
-userDefaults:
-  account:
-    permissions:
-      admin: true
-      modify: true
-      share: true
-      delete: true
-      create: true
-      download: true
 EOF
   fi
   if [ ! -d "$DATA" ]; then
@@ -84,6 +82,6 @@ PY
 
 case "${1:-run}" in
   setup) setup ;;
-  run)   setup; echo "starting quantum on :$PORT"; exec "$BIN" -c "$CFG" ;;
+  run)   setup; cd "$WORK"; exec "$BIN" -c "$CFG" ;;
   *)     echo "usage: $0 {setup|run}" >&2; exit 2 ;;
 esac

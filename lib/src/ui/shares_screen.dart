@@ -6,6 +6,7 @@ import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../api/models.dart';
 import '../api/share_link.dart';
+import 'ametsuyu_theme.dart';
 import 'error_display.dart';
 import 'share_dialog.dart';
 
@@ -73,7 +74,10 @@ class _SharesScreenState extends State<SharesScreen> {
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(loc.sharesTitle)),
+      appBar: AppBar(
+          toolbarHeight: 80,
+          title: Text(loc.sharesTitle,
+              style: Theme.of(context).textTheme.headlineLarge)),
       body: RefreshIndicator(
         onRefresh: () async => _reload(),
         child: FutureBuilder<List<FbShare>>(
@@ -88,34 +92,28 @@ class _SharesScreenState extends State<SharesScreen> {
             }
             final shares = snap.data ?? const [];
             if (shares.isEmpty) {
-              final hint = Theme.of(context).colorScheme.onSurfaceVariant;
               return ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: [
-                  const SizedBox(height: 120),
-                  Icon(Icons.link_off, size: 48, color: hint),
-                  const SizedBox(height: 12),
-                  Center(child: Text(loc.sharesEmpty)),
-                  const SizedBox(height: 6),
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
-                      child: Text(
-                        loc.sharesEmptyHint,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: hint),
-                      ),
-                    ),
-                  ),
+                  EmptyState(
+                      icon: Icons.link_rounded,
+                      title: loc.sharesEmpty,
+                      hint: loc.sharesEmptyHint),
                 ],
               );
             }
             return ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
               itemCount: shares.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) => _ShareTile(
-                share: shares[i],
-                baseUrl: widget.client.baseUrl,
-                onDelete: () => _delete(shares[i]),
+              separatorBuilder: (_, __) => const SizedBox(height: 6),
+              itemBuilder: (_, i) => Card(
+                clipBehavior: Clip.antiAlias,
+                child: _ShareTile(
+                  share: shares[i],
+                  baseUrl: widget.client.baseUrl,
+                  onDelete: () => _delete(shares[i]),
+                ),
               ),
             );
           },
@@ -144,8 +142,13 @@ class _ShareTile extends StatelessWidget {
     final expired = share.isExpired;
     return ListTile(
       isThreeLine: true,
-      leading: Icon(share.hasPassword ? Icons.lock : Icons.link,
-          color: expired ? scheme.error : null),
+      leading: CircleAvatar(
+          backgroundColor:
+              expired ? scheme.errorContainer : scheme.primaryContainer,
+          child: Icon(share.hasPassword ? Icons.lock : Icons.link,
+              color: expired
+                  ? scheme.onErrorContainer
+                  : scheme.onPrimaryContainer)),
       title: Text(share.path, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

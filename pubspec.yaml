@@ -1,7 +1,7 @@
 name: filebrowser_mobile
-description: Android client for File Browser (self-hosted) with biometric login and background transfers.
+description: Ametsuyu Files for Android connects to your FileBrowser Quantum server.
 publish_to: "none"
-version: 0.4.1+5
+version: 1.0.0+9
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -30,6 +30,7 @@ dependencies:
 
   # Background upload/download with a native foreground service + notifications
   background_downloader: ^9.5.5
+  uuid: ^4.7.0
 
   # Simple state management / DI
   provider: ^6.1.2
@@ -60,3 +61,11 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  assets:
+    - tool/brand/ic_launcher_playstore_512.png
+    - assets/fonts/OFL.txt
+    - assets/Flippost-LICENSE.txt
+  fonts:
+    - family: Google Sans Flex
+      fonts:
+        - asset: assets/fonts/GoogleSansFlex.ttf

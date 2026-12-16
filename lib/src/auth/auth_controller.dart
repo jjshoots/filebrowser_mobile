@@ -24,25 +24,27 @@ enum AuthStage {
   busy,
 }
 
-/// Orchestrates: stored credentials -> biometric gate -> direct login -> source
-/// selection -> authenticated session.
-///
-/// Login is a direct `POST /api/auth/login`, so a fresh token can always be
-/// minted from the credentials in secure storage. The JWT is cached and kept
-/// alive via renew; on an unrecoverable session we simply log in again.
+/// Restores remembered sessions and keeps temporary sign-ins in memory.
 class AuthController extends ChangeNotifier {
   AuthController({
     required PreferencesStore prefs,
     SecureStore? store,
+    FileBrowserClient Function(String)? clientFactory,
     LocalAuthentication? localAuth,
     Future<void> Function()? onForget,
   })  : _prefs = prefs,
         _store = store ?? SecureStore(),
+        _createClient =
+            clientFactory ?? ((url) => FileBrowserClient(baseUrl: url)),
         _localAuth = localAuth ?? LocalAuthentication(),
         _onForget = onForget;
 
   final PreferencesStore _prefs;
   final SecureStore _store;
+  final FileBrowserClient Function(String) _createClient;
+
+  bool _hasSavedLogin = false;
+  bool get hasSavedLogin => _hasSavedLogin;
   final LocalAuthentication _localAuth;
 
   /// Invoked on "sign out & forget" so dependent services (e.g. the transfer
@@ -69,42 +71,56 @@ class AuthController extends ChangeNotifier {
 
   Future<void> bootstrap() async {
     _setStage(AuthStage.busy);
-    _stage =
-        (await _store.hasCredentials) ? AuthStage.locked : AuthStage.needsSetup;
-    notifyListeners();
+    try {
+      _hasSavedLogin = await _store.hasCredentials;
+      if (!_hasSavedLogin) {
+        _setStage(AuthStage.needsSetup);
+      } else if (await _store.automaticSignIn) {
+        await _restore();
+      } else {
+        _setStage(AuthStage.locked);
+      }
+    } catch (_) {
+      _fail('Could not restore your sign-in. Unlock to try again.',
+          AuthStage.locked);
+    }
   }
 
-  /// First-run: persist the server URL + credentials, then log in directly.
   Future<void> beginSetup({
     required String baseUrl,
     required String username,
     required String password,
+    bool rememberMe = false,
   }) async {
     _setStage(AuthStage.busy);
-    final String normalized;
     try {
-      normalized = FileBrowserClient(baseUrl: baseUrl).baseUrl;
+      final client = _createClient(baseUrl);
+      final user = await client.login(username, password);
+      if (rememberMe) {
+        await _store.save(
+          baseUrl: client.baseUrl,
+          username: username,
+          password: password,
+        );
+        await _store.saveJwt(client.token!);
+        await _store.setAutomaticSignIn(true);
+      }
+      _hasSavedLogin = rememberMe;
+      await _startSession(client, user);
     } catch (e) {
-      _fail('Invalid server URL: ${_friendly(e)}', AuthStage.needsSetup);
-      return;
+      _fail('Sign in failed: ${_friendly(e)}', AuthStage.needsSetup);
     }
-    await _store.save(baseUrl: normalized, username: username, password: password);
-    await _store.clearJwt();
-    await _loginAndSelectSource(normalized, username, password,
-        onFailure: AuthStage.needsSetup);
   }
 
-  /// Biometric unlock -> reuse a still-valid cached JWT, else log in directly.
-  Future<bool> unlockWithBiometrics() async {
+  Future<bool> unlockWithBiometrics({bool staySignedIn = false}) async {
     _setStage(AuthStage.busy);
     try {
-      final supported = await _localAuth.isDeviceSupported();
-      if (supported) {
+      if (await _localAuth.isDeviceSupported()) {
         final ok = await _localAuth.authenticate(
-          localizedReason: 'Unlock File Browser',
+          localizedReason: 'Unlock Ametsuyu Files',
           options: const AuthenticationOptions(
             stickyAuth: true,
-            biometricOnly: false, // allow device PIN/pattern fallback
+            biometricOnly: false,
           ),
         );
         if (!ok) {
@@ -112,52 +128,76 @@ class AuthController extends ChangeNotifier {
           return false;
         }
       }
-      final creds = await _store.read();
-      if (creds == null) {
-        _stage = AuthStage.needsSetup;
-        notifyListeners();
-        return false;
-      }
-
-      // Reuse a cached token while it is still valid; otherwise log in again.
-      final cached = await _store.readJwt();
-      if (cached != null && FileBrowserClient.isTokenValid(cached)) {
-        _adoptClient(creds.baseUrl, cached, username: creds.username);
-        await _resolveSource(_client!);
-        return true;
-      }
-
-      await _loginAndSelectSource(
-          creds.baseUrl, creds.username, creds.password,
-          onFailure: AuthStage.locked);
-      return true;
+      return await _restore(staySignedIn: staySignedIn);
     } catch (e) {
       _fail('Unlock failed: ${_friendly(e)}', AuthStage.locked);
       return false;
     }
   }
 
+  /// Only a successful explicit unlock can change the saved unlock preference.
+  Future<bool> _restore({bool? staySignedIn}) async {
+    final creds = await _store.read();
+    if (creds == null) {
+      _hasSavedLogin = false;
+      _setStage(AuthStage.needsSetup);
+      return false;
+    }
+    final client = _createClient(creds.baseUrl);
+    final cached = await _store.readJwt();
+    final FbUser user;
+    final fromCache = cached != null && FileBrowserClient.isTokenValid(cached);
+    if (fromCache) {
+      client.adoptToken(cached);
+      final decoded = FileBrowserClient.userFromToken(cached);
+      user = FbUser(
+        username: creds.username,
+        canCreate: decoded.createPermission,
+        canModify: decoded.canModify,
+      );
+    } else {
+      user = await client.login(creds.username, creds.password);
+      await _store.saveJwt(client.token!);
+    }
+    if (staySignedIn != null) {
+      await _store.setAutomaticSignIn(staySignedIn);
+    }
+    _hasSavedLogin = true;
+    await _startSession(client, user, fromCache: fromCache);
+    return true;
+  }
+
   /// Confirms the source the user picked on the [AuthStage.needsSource] selector.
   Future<void> selectSource(String name) async {
     _client?.setSource(name);
-    await _prefs.setSourceName(name);
+    if (_hasSavedLogin) await _prefs.setSourceName(name);
     _availableSources = const [];
     _setStage(AuthStage.authenticated);
   }
 
   Future<void> signOut({bool forget = false}) async {
-    if (forget) {
+    final clear = forget || !_hasSavedLogin;
+    _setStage(AuthStage.busy);
+    _detachClient();
+    if (clear) {
+      _hasSavedLogin = false;
       await _store.clear();
       await _prefs.setSourceName(null);
       await _onForget?.call();
     } else {
+      // Lock must survive process death even if the user enabled automatic sign-in.
+      await _store.setAutomaticSignIn(false);
       await _store.clearJwt();
     }
+    _setStage(clear ? AuthStage.needsSetup : AuthStage.locked);
+  }
+
+  void _detachClient() {
+    _client?.onTokenChanged = null;
+    _client?.onSessionExpired = null;
     _client = null;
     _user = null;
     _availableSources = const [];
-    _stage = forget ? AuthStage.needsSetup : AuthStage.locked;
-    notifyListeners();
   }
 
   /// On-demand session freshness check: renews the cached JWT if the server
@@ -177,93 +217,59 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// Logs in directly with [username]/[password] against [baseUrl], caches the
-  /// JWT, and resolves the browsing source. Failures land on [onFailure] with a
-  /// human-readable error.
-  Future<void> _loginAndSelectSource(
-    String baseUrl,
-    String username,
-    String password, {
-    required AuthStage onFailure,
-  }) async {
-    try {
-      final client = FileBrowserClient(baseUrl: baseUrl);
-      final user = await client.login(username, password);
-      _wireClient(client);
-      _user = user;
-      await _store.saveJwt(client.token!);
-      await _resolveSource(client);
-    } catch (e) {
-      _fail('Sign in failed: ${_friendly(e)}', onFailure);
-    }
-  }
-
-  /// Picks the source [client] will browse: restore a remembered choice, else
-  /// auto-select when there is exactly one, else route to the selector.
-  Future<void> _resolveSource(FileBrowserClient client) async {
-    final saved = _prefs.sourceName;
-    Map<String, FbSource> sources;
+  Future<void> _startSession(FileBrowserClient client, FbUser user,
+      {bool fromCache = false}) async {
+    // Source discovery can reject an otherwise unexpired token. Only retry
+    // a cached token, never a fresh login that the server already rejected.
+    var expired = false;
+    client.onSessionExpired = () => expired = true;
+    if (_hasSavedLogin) client.onTokenChanged = _store.saveJwt;
+    Map<String, FbSource>? sources;
     try {
       sources = await client.listSources();
     } catch (_) {
-      // Can't enumerate sources (e.g. permissions): fall back to a remembered
-      // choice if any, then browse — a missing source just yields empty calls.
-      if (saved != null) client.setSource(saved);
-      _setStage(AuthStage.authenticated);
-      return;
+      if (expired) {
+        await _store.clearJwt();
+        if (!fromCache) throw const SessionExpiredException();
+        await _restore();
+        return;
+      }
+      // Some accounts can browse their source without listing all sources.
     }
-    if (saved != null && sources.containsKey(saved)) {
+    client.onSessionExpired = _handleSessionExpired;
+    _client = client;
+    _user = user;
+    final saved = _hasSavedLogin ? _prefs.sourceName : null;
+    if (saved != null && (sources == null || sources.containsKey(saved))) {
       client.setSource(saved);
       _setStage(AuthStage.authenticated);
       return;
     }
-    if (sources.length == 1) {
-      final name = sources.keys.first;
-      client.setSource(name);
-      await _prefs.setSourceName(name);
+    if (sources == null || sources.isEmpty) {
       _setStage(AuthStage.authenticated);
       return;
     }
-    if (sources.isEmpty) {
-      _setStage(AuthStage.authenticated);
+    if (sources.length == 1) {
+      await selectSource(sources.keys.first);
       return;
     }
     _availableSources = sources.keys.toList();
     _setStage(AuthStage.needsSource);
   }
 
-  void _adoptClient(String baseUrl, String jwt, {String username = ''}) {
-    final client = FileBrowserClient(baseUrl: baseUrl);
-    client.adoptToken(jwt);
-    _wireClient(client);
-    final decoded = FileBrowserClient.userFromToken(jwt);
-    _user = FbUser(
-      username: username,
-      canCreate: decoded.canCreate,
-      canModify: decoded.canModify,
-    );
-  }
-
-  void _wireClient(FileBrowserClient client) {
-    // Persist renewed tokens so the cached JWT stays fresh between launches.
-    client.onTokenChanged = (t) => _store.saveJwt(t);
-    // A dead session (401 + failed renew) re-runs the direct login.
-    client.onSessionExpired = _handleSessionExpired;
-    _client = client;
-  }
-
-  /// Re-runs the direct login from stored credentials when the session expires
-  /// irrecoverably. We never relock behind biometrics here.
   Future<void> _handleSessionExpired() async {
-    await _store.clearJwt();
-    final creds = await _store.read();
-    if (creds == null) {
-      _stage = AuthStage.needsSetup;
-      notifyListeners();
+    if (!_hasSavedLogin) {
+      await signOut(forget: true);
       return;
     }
-    await _loginAndSelectSource(creds.baseUrl, creds.username, creds.password,
-        onFailure: AuthStage.locked);
+    _detachClient();
+    _setStage(AuthStage.busy);
+    try {
+      await _store.clearJwt();
+      await _restore();
+    } catch (_) {
+      _fail('Your session expired. Unlock to try again.', AuthStage.locked);
+    }
   }
 
   void _setStage(AuthStage s) {
@@ -274,7 +280,8 @@ class AuthController extends ChangeNotifier {
 
   void _fail(String message, AuthStage fallback) {
     _error = message;
-    _stage = _client != null ? AuthStage.authenticated : fallback;
+    _detachClient();
+    _stage = fallback;
     notifyListeners();
   }
 

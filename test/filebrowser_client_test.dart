@@ -82,8 +82,8 @@ void main() {
       expect(uri.path, '/api/tools/search');
       expect(uri.queryParameters['query'], 'rëport space');
       expect(uri.queryParameters['sources'], 'mydisk');
-      // scope is the base path with a guaranteed trailing slash.
-      expect(uri.queryParameters['scope'], '/My Photos/2024/');
+      // Both server versions accept a source-qualified folder.
+      expect(uri.queryParameters['scope'], 'mydisk:/My Photos/2024/');
       expect(hits.single.path, '/a.txt');
       expect(hits.single.source, 'mydisk');
     });
@@ -210,6 +210,67 @@ void main() {
       });
       expect(await client.resourceExists('/x'), isTrue);
       expect(await client.resourceExists('/missing'), isFalse);
+    });
+
+    test('existence checks request headers and retain scope', () async {
+      final (client, adapter) = makeClient((_) => MockAdapter.text(''));
+      expect(await client.resourceExists('/folder + 1'), isTrue);
+      final request = adapter.requests.single;
+      expect(request.method, 'HEAD');
+      expect(request.uri.queryParameters,
+          {'path': '/folder + 1', 'source': 'mydisk'});
+      expect(request.headers['Authorization'], 'Bearer $liveToken');
+    });
+
+    test('a proxy that hides HEAD must not hide an existing target', () async {
+      final (client, adapter) = makeClient((request) => request.method == 'HEAD'
+          ? MockAdapter.text('', status: 404)
+          : MockAdapter.json({'path': '/existing'}));
+      expect(await client.resourceExists('/existing'), isTrue);
+      expect(adapter.requests.map((r) => r.method), ['HEAD', 'GET']);
+    });
+
+    test('a renewed preview accepts the exact limit and preserves the range',
+        () async {
+      var attempts = 0;
+      final (client, adapter) = makeClient((request) {
+        if (request.uri.path.endsWith('/renew')) {
+          return MockAdapter.text('new-token');
+        }
+        if (++attempts == 1) return MockAdapter.text('', status: 401);
+        return ResponseBody.fromString('1234', 206, headers: {
+          'content-range': ['bytes 0-3/4'],
+        });
+      });
+      expect(await client.downloadBytes('/log', maxBytes: 4), [49, 50, 51, 52]);
+      expect(adapter.requests.last.headers['Range'], 'bytes=0-4');
+      expect(adapter.requests.last.headers['Accept-Encoding'], 'identity');
+      expect(
+          adapter.requests.last.headers['Authorization'], 'Bearer new-token');
+    });
+
+    test('validate the entire folder tree before sending any requests',
+        () async {
+      final (client, adapter) = makeClient((_) => MockAdapter.text(''));
+      await expectLater(
+          client.ensureDirectories(['/valid', '/a/../b']), throwsArgumentError);
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('a server without HEAD support gets a fresh GET for each probe',
+        () async {
+      final (client, adapter) = makeClient((request) => request.method == 'HEAD'
+          ? MockAdapter.text('', status: 405)
+          : MockAdapter.json({}));
+      expect(await client.resourceExists('/folder'), isTrue);
+      expect(await client.resourceExists('/folder'), isTrue);
+      expect(adapter.requests.map((r) => r.method), ['HEAD', 'GET', 'GET']);
+    });
+
+    test('forbidden probes never authorize a transfer', () async {
+      final (client, _) = makeClient((_) => MockAdapter.text('', status: 403));
+      await expectLater(
+          client.resourceExists('/folder'), throwsA(isA<DioException>()));
     });
 
     group('ensureDirectory', () {
@@ -435,11 +496,12 @@ void main() {
       expect(adapter.bodies.last, bytes);
     });
 
-    test('chunkModeHeaders spells the two chunk-mode headers', () {
-      expect(FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 7), {
-        'X-File-Chunk-Offset': '0',
-        'X-File-Total-Size': '7',
-      });
+    test('chunk mode includes the session required by Quantum 2', () {
+      final headers =
+          FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 7);
+      expect(headers['X-File-Chunk-Offset'], '0');
+      expect(headers['X-File-Total-Size'], '7');
+      expect(headers['X-File-Upload-Session'], isNotEmpty);
     });
 
     test('pauseUpload posts to /api/resources/pause with path + source',
@@ -480,6 +542,46 @@ void main() {
   });
 
   group('401 interceptor', () {
+    test('simultaneous 401s share one renewal and replay each request',
+        () async {
+      final renewed = makeJwt(_nowS + 7200);
+      var renews = 0;
+      final (client, adapter) = makeClient((req) {
+        if (req.uri.path.endsWith('/renew')) {
+          renews++;
+          return MockAdapter.text(renewed);
+        }
+        if (req.headers['Authorization'] == 'Bearer $liveToken') {
+          return MockAdapter.json({}, status: 401);
+        }
+        return MockAdapter.json({'path': req.uri.queryParameters['path']});
+      });
+      final results = await Future.wait(
+          [client.listDirectory('/a'), client.listDirectory('/b')]);
+      expect(results.map((r) => r.path), ['/a', '/b']);
+      expect(renews, 1);
+      expect(adapter.requests, hasLength(5));
+    });
+
+    test('a failed shared renewal clears before the next attempt', () async {
+      var calls = 0;
+      final (client, _) = makeClient((req) => ++calls == 1
+          ? MockAdapter.text('', status: 401)
+          : MockAdapter.text(liveToken));
+      client.adoptToken(makeJwt(_nowS + 20));
+      var expired = 0;
+      client.onSessionExpired = () => expired++;
+      await Future.wait(List.generate(
+          5,
+          (_) => expectLater(client.ensureFreshSession(),
+              throwsA(isA<SessionExpiredException>()))));
+      expect(expired, 1);
+      expect(calls, 1);
+      await client.ensureFreshSession();
+      expect(calls, 2);
+      expect(client.token, liveToken);
+    });
+
     test('401 -> renew -> retry succeeds transparently', () async {
       var resourceCalls = 0;
       var renewCalls = 0;

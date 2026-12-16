@@ -144,6 +144,26 @@ void main() {
     expect(task.snapshot.progress, 1.0);
   });
 
+  test('reuse one session across chunks and retries for each upload', () async {
+    final adapter = _chunkAdapter((n) => n == 2 ? 500 : 200);
+    final client = _client(adapter);
+    final path = await _tempFile(List.filled(15, 7));
+    for (var i = 0; i < 2; i++) {
+      final task = _task(client, path, chunkSize: 10);
+      addTearDown(task.dispose);
+      await task.start();
+      expect(task.snapshot.isComplete, isTrue);
+    }
+    final sessions = _chunks(adapter)
+        .map((r) => r.$1.headers['X-File-Upload-Session'])
+        .toList();
+    expect(sessions, hasLength(6));
+    expect(sessions.first, isNotEmpty);
+    expect(sessions.take(4).toSet(), hasLength(1));
+    expect(sessions.skip(4).toSet(), hasLength(1));
+    expect(sessions.first, isNot(sessions.last));
+  });
+
   test('a 409 conflict fails immediately without retrying', () async {
     final adapter = _chunkAdapter((_) => 409);
     final client = _client(adapter);
@@ -534,6 +554,54 @@ void main() {
 
       expect(task.snapshot.status, TransferStatus.complete);
       expect(_offsets(adapter), ['0', '10']);
+    });
+
+    test('canceling a pending directory request releases the upload slot',
+        () async {
+      final gate = Completer<ResponseBody>();
+      final adapter = MockAdapter((r) => gate.future);
+      final tree = FakeLocalTree(files: {
+        _uri: [1]
+      });
+      final task = _readerTask(_client(adapter), _memReader(tree));
+      final run = task.start();
+      await _until(() => adapter.requests.isNotEmpty);
+      task.cancel();
+      expect(adapter.requests.single.cancelToken?.isCancelled, isTrue);
+      await run;
+      gate.complete(MockAdapter.json({}));
+      expect(_chunks(adapter), isEmpty);
+    });
+
+    test('retry delays leave capacity for other files', () async {
+      final queue = ChunkedUploadQueue();
+      final tree = FakeLocalTree(files: {
+        _uri: [1]
+      });
+      final adapter = MockAdapter((r) => r.uri.queryParameters['path'] == '/2'
+          ? MockAdapter.text('')
+          : MockAdapter.text('', status: 500));
+      final tasks = [
+        for (var i = 0; i < 3; i++)
+          ChunkedUploadTask(
+            client: _client(adapter),
+            reader: _memReader(tree),
+            remotePath: '/$i',
+            id: '$i',
+            maxAttempts: 2,
+            retryBaseDelay: Duration.zero,
+            queue: queue,
+          ),
+      ];
+      await Future.wait(tasks.map((task) => task.start()));
+      expect(tasks[2].snapshot.isComplete, isTrue);
+      final paths =
+          _chunks(adapter).map((r) => r.$1.uri.queryParameters['path']);
+      expect(paths.take(3), unorderedEquals(['/0', '/1', '/2']));
+      expect(paths.skip(3), unorderedEquals(['/0', '/1']));
+      for (final task in tasks) {
+        task.dispose();
+      }
     });
 
     test('cancel during a slow folder creation sends no chunk', () async {

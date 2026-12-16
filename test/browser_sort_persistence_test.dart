@@ -84,7 +84,7 @@ void main() {
     expect(prefs.sort, (key: SortKey.name, ascending: true));
 
     // Open the sort menu and pick "Size".
-    await tester.tap(find.byIcon(Icons.sort));
+    await tester.tap(find.byTooltip('Sort'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Size'));
     await tester.pumpAndSettle();
@@ -110,7 +110,7 @@ void main() {
 
     final bPos = tester.getTopLeft(find.text('b.txt'));
     final aPos = tester.getTopLeft(find.text('a.txt'));
-    // Same row (3-column grid); b precedes a horizontally under size-desc.
-    expect(bPos.dx, lessThan(aPos.dx));
+    // The larger file appears first in the default list.
+    expect(bPos.dy, lessThan(aPos.dy));
   });
 }

@@ -10,8 +10,7 @@ import 'error_display.dart';
 
 /// Folder-tree picker used by the multiselect *move* / *copy* flow.
 ///
-/// Browses directories only (files are listed greyed-out for context but are
-/// not tappable), navigable by tapping a folder or any breadcrumb ancestor. A
+/// Tap a folder or breadcrumb to navigate. The picker hides files. A
 /// 'New folder' action lets the user create a destination on the fly
 /// ([FileBrowserClient.makeDirectory]), and 'Select this folder' confirms the
 /// current directory.
@@ -58,19 +57,26 @@ class DestinationPicker extends StatefulWidget {
 
 class _DestinationPickerState extends State<DestinationPicker> {
   late String _path;
-  late Future<FbResource> _listing;
+  late Future<({List<FbResource> folders, int fileCount})> _listing;
+
+  Future<({List<FbResource> folders, int fileCount})> _load(String path) async {
+    final all = (await widget.client.listDirectory(path)).items;
+    final folders = all.where((item) => item.isDir).toList()
+      ..sort((a, b) => a.compareName(b));
+    return (folders: folders, fileCount: all.length - folders.length);
+  }
 
   @override
   void initState() {
     super.initState();
     _path = widget.initialPath;
-    _listing = widget.client.listDirectory(_path);
+    _listing = _load(_path);
   }
 
   void _open(String path) {
     setState(() {
       _path = path;
-      _listing = widget.client.listDirectory(path);
+      _listing = _load(path);
     });
   }
 
@@ -134,7 +140,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
           ),
         ),
       ),
-      body: FutureBuilder<FbResource>(
+      body: FutureBuilder(
         future: _listing,
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
@@ -144,9 +150,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
             return CopyableErrorView(
                 message: snap.error.toString(), onRetry: () => _open(_path));
           }
-          final all = snap.data?.sortedItems ?? const <FbResource>[];
-          final folders = all.where((e) => e.isDir).toList(growable: false);
-          final fileCount = all.length - folders.length;
+          final (:folders, :fileCount) = snap.requireData;
           if (folders.isEmpty) {
             return ListView(
               children: [

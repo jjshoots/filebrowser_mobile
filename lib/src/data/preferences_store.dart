@@ -16,6 +16,12 @@ class PreferencesStore {
 
   final SharedPreferences _prefs;
 
+  bool get gridView => _prefs.getBool('pref_grid_view') ?? false;
+
+  Future<void> setGridView(bool grid) async {
+    await _prefs.setBool('pref_grid_view', grid);
+  }
+
   static const _kSortKey = 'pref_sort_key';
   static const _kSortAsc = 'pref_sort_asc';
   static const _kDownloadDir = 'pref_download_dir';

@@ -5,17 +5,16 @@ import '../../l10n/app_localizations.dart';
 import '../auth/auth_controller.dart';
 import '../transfers/transfer_record.dart';
 import '../transfers/transfer_service.dart';
+import 'ametsuyu_theme.dart';
 import 'error_display.dart';
 
 /// Live list of background transfers (uploads + downloads), driven by
-/// [TransferService.records]. Each row shows the filename, a progress bar with
+/// [TransferService]. Each row shows the filename, a progress bar with
 /// percentage, and the current state, plus the controls that apply to that
 /// state: pause/resume (pausable downloads and chunked uploads), cancel, and
 /// retry for a failed/canceled task.
 ///
-/// Reached from the browser app bar's transfers icon (which badges the active
-/// count). Retrying refreshes the session first ([AuthController.ensureFreshSession])
-/// so a long-idle transfer re-enqueues with a current token.
+/// Retry refreshes the session before it queues the transfer.
 class TransfersScreen extends StatelessWidget {
   const TransfersScreen({super.key});
 
@@ -25,7 +24,9 @@ class TransfersScreen extends StatelessWidget {
     final transfers = context.read<TransferService>();
     return Scaffold(
       appBar: AppBar(
-        title: Text(loc.transfersTitle),
+        toolbarHeight: 80,
+        title: Text(loc.transfersTitle,
+            style: Theme.of(context).textTheme.headlineLarge),
         actions: [
           IconButton(
             icon: const Icon(Icons.clear_all),
@@ -34,19 +35,23 @@ class TransfersScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: StreamBuilder<List<TransferRecord>>(
-        stream: transfers.records,
-        initialData: transfers.current,
-        builder: (context, snap) {
-          final records = snap.data ?? const <TransferRecord>[];
+      body: ListenableBuilder(
+        listenable: transfers.changes,
+        builder: (context, _) {
+          final records = transfers.current;
           if (records.isEmpty) {
-            return Center(child: Text(loc.transfersEmpty));
+            return Center(
+                child: SingleChildScrollView(
+                    child: EmptyState(
+                        icon: Icons.swap_vert_rounded,
+                        title: loc.transfersEmpty)));
           }
           return ListView.separated(
+            padding: const EdgeInsets.all(16),
             itemCount: records.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (_, i) =>
-                _TransferTile(record: records[i], transfers: transfers),
+            separatorBuilder: (_, __) => const SizedBox(height: 6),
+            itemBuilder: (_, i) => Card(
+                child: _TransferTile(record: records[i], transfers: transfers)),
           );
         },
       ),
@@ -84,7 +89,10 @@ class _TransferTile extends StatelessWidget {
     final loc = AppLocalizations.of(context);
     final showBar = record.isActive && record.status != TransferStatus.enqueued;
     return ListTile(
-      leading: Icon(record.isUpload ? Icons.upload : Icons.download),
+      contentPadding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+      leading: CircleAvatar(
+          radius: 20,
+          child: Icon(record.isUpload ? Icons.upload : Icons.download)),
       title: Text(record.filename, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -94,8 +102,7 @@ class _TransferTile extends StatelessWidget {
             LinearProgressIndicator(
               value: record.progress > 0 ? record.progress : null,
               semanticsLabel: loc.transfersProgressSemantics,
-              semanticsValue:
-                  '${(record.progress.clamp(0, 1) * 100).round()}%',
+              semanticsValue: '${(record.progress.clamp(0, 1) * 100).round()}%',
             ),
           const SizedBox(height: 4),
           Text(transferStatusLabel(loc, record)),

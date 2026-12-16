@@ -399,6 +399,8 @@ class ItemActions {
   Future<bool> showActionsSheet(BuildContext context, FbResource item) async {
     final choice = await showModalBottomSheet<_ItemAction>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetCtx) {
         final loc = AppLocalizations.of(sheetCtx);
         // Scrollable so the row count (which varies with permissions and item

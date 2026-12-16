@@ -35,6 +35,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Could not play video:'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not play video:'), findsOneWidget);
     final copyBtn = find.widgetWithText(OutlinedButton, 'Copy');
     expect(copyBtn, findsOneWidget);
 

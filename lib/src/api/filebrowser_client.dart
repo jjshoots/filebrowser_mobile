@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:uuid/uuid.dart';
 
 import 'models.dart';
 
@@ -17,6 +18,12 @@ class SessionExpiredException implements Exception {
   final String message;
   @override
   String toString() => 'SessionExpiredException: $message';
+}
+
+/// The server reports or sends more bytes than the text viewer accepts.
+class PreviewTooLarge implements Exception {
+  const PreviewTooLarge(this.size);
+  final int? size;
 }
 
 /// Thin wrapper over the filebrowser quantum HTTP API.
@@ -65,6 +72,13 @@ class FileBrowserClient {
   String? _token;
   String? _source;
   bool _renewPending = false;
+  Future<void>? _renewing;
+  bool _expireOnFailure = false;
+  bool? _supportsHead;
+
+  // Direct callers can send a sequence of chunks for a path. The transfer
+  // service supplies a distinct session for each task, even at the same path.
+  late final _directUploadSession = const Uuid().v4();
 
   /// Called whenever the token changes (initial adoption or renewal) so the
   /// caller can persist it.
@@ -206,27 +220,42 @@ class FileBrowserClient {
     if (token == null) return;
     if (!_renewPending && isTokenValid(token, margin: margin)) return;
     try {
-      await _renewToken();
+      await _renewToken(expireOnFailure: true);
     } on DioException {
-      _notifySessionExpired();
       throw const SessionExpiredException();
     }
   }
 
   /// Exchanges the current token for a fresh one via `/api/auth/renew`. The
   /// request is marked so the 401 interceptor leaves it alone (no retry loop).
-  Future<void> _renewToken() async {
-    final resp = await _dio.postUri(
-      _endpoint('auth/renew'),
-      options: Options(
-        headers: _bearer(),
-        responseType: ResponseType.plain,
-        extra: const {_kRenewMarker: true},
-      ),
-    );
-    _token = (resp.data as String).trim();
-    _renewPending = false;
-    onTokenChanged?.call(_token!);
+  Future<void> _renewToken({bool expireOnFailure = false}) {
+    // A soft refresh and a 401 can share a request. Only the latter or an
+    // explicit freshness check expires the session on failure.
+    _expireOnFailure |= expireOnFailure;
+    return _renewing ??= _requestRenewal().whenComplete(() {
+      _renewing = null;
+      _expireOnFailure = false;
+    });
+  }
+
+  Future<void> _requestRenewal() async {
+    final previous = _token;
+    try {
+      final resp = await _dio.postUri(
+        _endpoint('auth/renew'),
+        options: Options(
+          headers: _bearer(),
+          responseType: ResponseType.plain,
+          extra: const {_kRenewMarker: true},
+        ),
+      );
+      if (_token != previous) return;
+      adoptToken(resp.data as String);
+      onTokenChanged?.call(_token!);
+    } on DioException {
+      if (_expireOnFailure && _token == previous) _notifySessionExpired();
+      rethrow;
+    }
   }
 
   void _notifySessionExpired() {
@@ -255,9 +284,11 @@ class FileBrowserClient {
     }
 
     try {
-      await _renewToken();
+      // A late 401 can arrive after another request refreshed the token.
+      if (req.headers['Authorization'] == 'Bearer $_token') {
+        await _renewToken(expireOnFailure: true);
+      }
     } catch (_) {
-      _notifySessionExpired();
       handler.reject(
         DioException(
           requestOptions: req,
@@ -292,15 +323,27 @@ class FileBrowserClient {
     return FbResource.fromJson(map as Map<String, dynamic>);
   }
 
-  /// Lightweight remote-existence probe (e.g. for upload conflict detection).
-  ///
-  /// Issues `GET /api/resources?path=&source=`: 200 means the path exists, 404
-  /// means it does not. Other statuses propagate as [DioException].
+  /// Check the destination before each transfer without downloading its listing.
   Future<bool> resourceExists(String path) async {
     await renewIfNeeded();
+    final uri = _scopedUri('resources', {'path': path});
+    if (_supportsHead != false) {
+      try {
+        await _dio.headUri(uri, options: _authOptions());
+        _supportsHead = true;
+        return true;
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        // Some proxies hide unsupported methods behind a 404. Verify that
+        // HEAD works before treating a missing target as safe to overwrite.
+        if (code == 404 && _supportsHead == true) return false;
+        if (code != 404 && code != 405 && code != 501) rethrow;
+        _supportsHead = false;
+      }
+    }
     try {
-      await _dio.getUri(_scopedUri('resources', {'path': path}),
-          options: _authOptions());
+      await _dio.getUri(uri,
+          options: _authOptions(responseType: ResponseType.bytes));
       return true;
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return false;
@@ -347,16 +390,59 @@ class FileBrowserClient {
     return _scopedUri('resources/download', {'file': files, 'algo': algo});
   }
 
-  /// Fetches a file's raw bytes in one authenticated request (for small
-  /// in-app previews — the text viewer caps what it asks for by the listed
-  /// size; large transfers belong to the background downloader instead).
-  Future<Uint8List> downloadBytes(String path) async {
+  /// Request one extra byte to distinguish a full preview from a longer file.
+  /// Enforce the cap on decoded bytes even if the server ignores the range.
+  Future<Uint8List> downloadBytes(String path,
+      {int? maxBytes, CancelToken? cancelToken}) async {
     await renewIfNeeded();
-    final resp = await _dio.getUri<List<int>>(
-      rawUri(path),
-      options: _authOptions(responseType: ResponseType.bytes),
-    );
-    return Uint8List.fromList(resp.data ?? const []);
+    final token = cancelToken ?? CancelToken();
+    final Response<Uint8List> response;
+    var overflow = false;
+    try {
+      response = await _dio.getUri<Uint8List>(
+        rawUri(path),
+        options: Options(
+          headers: {
+            ...?_bearer(),
+            if (maxBytes != null) ...{
+              'Range': 'bytes=0-$maxBytes',
+              'Accept-Encoding': 'identity',
+            },
+          },
+          responseType: ResponseType.bytes,
+          receiveDataWhenStatusError: false,
+        ),
+        cancelToken: token,
+        onReceiveProgress: (received, _) {
+          if (maxBytes != null && received > maxBytes && !token.isCancelled) {
+            overflow = true;
+            token.cancel();
+          }
+        },
+      );
+    } on DioException catch (e) {
+      if (overflow) throw const PreviewTooLarge(null);
+      if (e.response?.statusCode == 416 &&
+          e.response?.headers.value('content-range') == 'bytes */0') {
+        return Uint8List(0);
+      }
+      rethrow;
+    }
+
+    final bytes = response.data ?? Uint8List(0);
+    if (response.statusCode == 206) {
+      final range = RegExp(r'^bytes 0-([0-9]+)/([0-9]+)$')
+          .firstMatch(response.headers.value('content-range') ?? '');
+      final total = int.tryParse(range?[2] ?? '');
+      if (maxBytes != null && total != null && total > maxBytes) {
+        throw PreviewTooLarge(total);
+      }
+      if (total != bytes.length ||
+          int.tryParse(range?[1] ?? '') != bytes.length - 1) {
+        throw const FormatException('Incomplete preview range.');
+      }
+    }
+    return bytes;
   }
 
   /// Thumbnail/preview URL. [size] is 'small', 'large' or 'original'. Requires
@@ -395,6 +481,7 @@ class FileBrowserClient {
     required int offset,
     required int totalSize,
     required Uint8List bytes,
+    String? session,
     bool override = false,
     void Function(int sent, int total)? onSendProgress,
     CancelToken? cancelToken,
@@ -406,7 +493,10 @@ class FileBrowserClient {
       options: Options(
         headers: {
           ...?_bearer(),
-          ...chunkModeHeaders(offset: offset, totalSize: totalSize),
+          ...chunkModeHeaders(
+              offset: offset,
+              totalSize: totalSize,
+              session: session ?? _directUploadSession),
           Headers.contentLengthHeader: bytes.length,
           Headers.contentTypeHeader: 'application/octet-stream',
         },
@@ -416,18 +506,14 @@ class FileBrowserClient {
     );
   }
 
-  /// The two headers that switch an upload POST into chunk mode: the server
-  /// then writes the body to a temp file beside the target and moves it onto
-  /// the target only when `offset + body length` reaches [totalSize]. The one
-  /// spelling of the server's protocol: a misspelt header would silently fall
-  /// back to a plain POST, which writes straight to the target. Used by
-  /// [uploadChunk] and by the single-POST engine (one chunk of the whole
-  /// file, so a cut upload never leaves a partial file).
+  /// Both upload engines use chunk mode for atomic writes. Quantum 2 also
+  /// requires a stable session ID for every chunk of the same upload.
   static Map<String, String> chunkModeHeaders(
-          {required int offset, required int totalSize}) =>
+          {required int offset, required int totalSize, String? session}) =>
       {
         'X-File-Chunk-Offset': '$offset',
         'X-File-Total-Size': '$totalSize',
+        'X-File-Upload-Session': session ?? const Uuid().v4(),
       };
 
   /// Signals a graceful pause for the chunked upload at [path]
@@ -435,10 +521,13 @@ class FileBrowserClient {
   /// back to the last committed offset and *preserves* the temp file, so the
   /// upload can resume from that offset. Call this right before aborting the
   /// in-flight chunk request.
-  Future<void> pauseUpload(String path) async {
+  Future<void> pauseUpload(String path, {String? session}) async {
     await _dio.postUri(
       _scopedUri('resources/pause', {'path': path}),
-      options: _authOptions(),
+      options: Options(headers: {
+        ...?_bearer(),
+        'X-File-Upload-Session': session ?? _directUploadSession,
+      }),
     );
   }
 
@@ -448,16 +537,18 @@ class FileBrowserClient {
       _token == null ? const {} : {'Authorization': 'Bearer $_token'};
 
   /// Creates a directory (`POST /api/resources?path=&source=&isDir=true`).
-  Future<void> makeDirectory(String path) async {
+  Future<void> makeDirectory(String path, {CancelToken? cancelToken}) async {
     await renewIfNeeded();
     await _dio.postUri(
       _scopedUri('resources', {'path': path, 'isDir': 'true'}),
+      cancelToken: cancelToken,
       options: _authOptions(),
     );
   }
 
   /// Makes sure the directory [dir] exists; see [ensureDirectories].
-  Future<void> ensureDirectory(String dir) => ensureDirectories([dir]);
+  Future<void> ensureDirectory(String dir, {CancelToken? cancelToken}) =>
+      ensureDirectories([dir], cancelToken: cancelToken);
 
   /// Makes sure every folder in [dirs] exists, creating missing ones.
   ///
@@ -474,30 +565,27 @@ class FileBrowserClient {
   /// also creates missing parents for one nested path, but that is not
   /// documented, so each level is requested.) `/` and empty paths need no
   /// request; a `..` segment is rejected.
-  Future<void> ensureDirectories(Iterable<String> dirs) async {
-    final all = <String>{};
-    for (final dir in dirs) {
-      final segments =
-          dir.split('/').where((s) => s.isNotEmpty && s != '.').toList();
-      if (segments.contains('..')) {
-        throw ArgumentError.value(dir, 'dirs', 'must not contain ".."');
-      }
-      for (var depth = 1; depth <= segments.length; depth++) {
-        all.add('/${segments.take(depth).join('/')}');
+  Future<void> ensureDirectories(Iterable<String> dirs,
+      {CancelToken? cancelToken}) async {
+    // Validate the complete tree before creating anything. Keep the first
+    // occurrence of each folder at each depth.
+    final levels = <Set<String>>[];
+    for (final dir in dirs.toSet()) {
+      var depth = 0;
+      var path = '';
+      for (final segment in dir.split('/')) {
+        if (segment.isEmpty || segment == '.') continue;
+        if (segment == '..') {
+          throw ArgumentError.value(dir, 'dirs', 'must not contain ".."');
+        }
+        path = '$path/$segment';
+        if (levels.length == depth) levels.add(<String>{});
+        levels[depth++].add(path);
       }
     }
-    // Shallowest first; folders of one depth keep their first-seen order
-    // (List.sort is not stable, so the order is a tie-break).
-    final ordered = all.toList();
-    final seen = {for (final (i, path) in ordered.indexed) path: i};
-    int depth(String path) => '/'.allMatches(path).length;
-    ordered.sort((a, b) {
-      final byDepth = depth(a) - depth(b);
-      return byDepth != 0 ? byDepth : seen[a]! - seen[b]!;
-    });
-    for (final path in ordered) {
+    for (final path in levels.expand((level) => level)) {
       try {
-        await makeDirectory(path);
+        await makeDirectory(path, cancelToken: cancelToken);
       } on DioException catch (e) {
         if (e.response?.statusCode != 409) rethrow;
       }
@@ -554,20 +642,20 @@ class FileBrowserClient {
   Future<void> rename(String from, String to) =>
       _patch('rename', from, to, overwrite: false, keepBoth: false);
 
-  /// Full-text search under [scope] for [query] in the current source.
-  ///
-  /// Hits `GET /api/tools/search?query=&sources=<S>&scope=<base/>`. Results are
-  /// a plain JSON array; each `path` is absolute within the source's user scope.
-  Future<List<FbSearchResult>> search(String scope, String query) async {
+  /// Search within [scope]. Quantum returns paths relative to that folder.
+  /// Both Quantum 1.4 and 2 accept a source-qualified scope.
+  Future<List<FbSearchResult>> search(String scope, String query,
+      {CancelToken? cancelToken}) async {
     await renewIfNeeded();
-    var base = scope.endsWith('/') ? scope : '$scope/';
+    final base = scope.endsWith('/') ? scope : '$scope/';
     final qp = <String, dynamic>{
       'query': query,
       if (_source != null) 'sources': _source,
-      'scope': base,
+      'scope': _source == null ? base : '$_source:$base',
     };
     final resp = await _dio.getUri(
       _endpoint('tools/search').replace(queryParameters: qp),
+      cancelToken: cancelToken,
       options: _authOptions(),
     );
     final data = resp.data is String ? jsonDecode(resp.data as String) : resp.data;

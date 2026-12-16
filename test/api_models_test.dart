@@ -205,6 +205,37 @@ void main() {
     });
   });
 
+  test('natural sort compares long digit runs without rounding', () {
+    expect(naturalCompare('Ä00-B002', 'ä0-b2'), 0);
+    expect(naturalCompare('n0009z10', 'N9z2'), greaterThan(0));
+    expect(naturalCompare('x9${'0' * 90}', 'x1${'0' * 91}'), lessThan(0));
+    expect(naturalCompare('same009x', 'same9'), greaterThan(0));
+    expect(naturalCompare('file00', 'file0x'), lessThan(0));
+  });
+
+  test('nested folders preserve explicit paths and immutable child maps', () {
+    final root = FbResource.fromJson(const {
+      'path': '/base',
+      'folders': [
+        {
+          'name': 'sub',
+          'type': 'directory',
+          'files': [
+            {'name': 'a'},
+            {'name': 'alias', 'path': '/actual'},
+          ]
+        }
+      ],
+      'files': [
+        null,
+        {'name': 'b', 'path': ''}
+      ],
+    });
+    expect(root.items.map((e) => e.path), ['/base/sub/', '/base/b']);
+    expect(
+        root.items.first.items.map((e) => e.path), ['/base/sub/a', '/actual']);
+  });
+
   group('FbResource type helpers', () {
     FbResource file({String name = 'f', String? ext, String? type}) =>
         FbResource(

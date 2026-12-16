@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show Listenable, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -59,10 +60,12 @@ Map<String, String> singlePostHeaders({
   required String token,
   required int bytes,
   String? contentDispositionName,
+  String? session,
 }) =>
     {
       'Authorization': 'Bearer $token',
-      ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: bytes),
+      ...FileBrowserClient.chunkModeHeaders(
+          offset: 0, totalSize: bytes, session: session),
       // Without this the plugin sends its packed "name + content URI"
       // filename in the header.
       if (contentDispositionName != null)
@@ -86,9 +89,8 @@ final class UriChunkReader implements ChunkReader {
       _localTree.read(uri, offset: offset, length: length);
 }
 
-/// Runs the app's transfers over two engines and folds both into one live
-/// list of [TransferRecord]s (via [records]) for the transfers screen and the
-/// app-bar badge:
+/// Track both transfer engines. The badge listens to [activeCount].
+/// The transfers screen reads [current] when [changes] signals an update.
 ///
 ///  - `background_downloader` tasks — downloads, and uploads at or below
 ///    [defaultUploadChunkSize]. These run in a native foreground service and
@@ -107,9 +109,7 @@ final class UriChunkReader implements ChunkReader {
 ///                    `Authorization: Bearer` header.
 ///  - Upload:         POST `/api/resources?path=…&source=…&override=…` with
 ///                    the raw file bytes as the body (binary, not multipart).
-///  - Chunked upload: the same POST with `X-File-Chunk-Offset` /
-///                    `X-File-Total-Size` headers per chunk — see
-///                    [FileBrowserClient.uploadChunk].
+///  - Chunked uploads use the same endpoint. See [FileBrowserClient.uploadChunk].
 class TransferService {
   /// [localTree] reads files of a picked device folder (content URIs); it
   /// defaults to the platform channel and is replaced only in tests.
@@ -138,6 +138,15 @@ class TransferService {
   final Map<String, ChunkedUploadTask> _chunkedTasks = {};
   final Map<String, StreamSubscription<ChunkedUploadRecord>> _chunkedSubs = {};
   int _chunkedSeq = 0;
+  final _uploadQueue = ChunkedUploadQueue();
+  int _generation = 0;
+
+  // A file provider can finish measuring a file after you sign out.
+  void _checkGeneration(int generation) {
+    if (_recordsController.isClosed || generation != _generation) {
+      throw StateError('The transfer session ended.');
+    }
+  }
 
   // taskId -> shared-Downloads sub-directory for downloads bound for a chosen
   // public folder. The file is fetched into app storage and relocated there on
@@ -178,9 +187,7 @@ class TransferService {
   void _ingest(TaskUpdate update) {
     final id = update.task.taskId;
     final prev = _records[id];
-    _records[id] =
-        applyTaskUpdate(prev is TaskTransferRecord ? prev : null, update);
-    _emit();
+    _put(applyTaskUpdate(prev is TaskTransferRecord ? prev : null, update));
     // A chosen-folder download finished in app storage: relocate it into the
     // shared Downloads collection (MediaStore), which needs no storage
     // permission on modern Android.
@@ -207,24 +214,44 @@ class TransferService {
     }
   }
 
-  void _emit() {
-    if (!_recordsController.isClosed) {
-      _recordsController.add(current);
+  final _activeCount = ValueNotifier<int>(0);
+  final _revision = ValueNotifier<int>(0);
+
+  /// Listen for changes without building a snapshot for each event.
+  Listenable get changes => _revision;
+
+  /// The browser badge needs a count only when activity changes.
+  ValueListenable<int> get activeCount => _activeCount;
+
+  void _put(TransferRecord record) {
+    final wasActive = _records[record.id]?.isActive ?? false;
+    _records[record.id] = record;
+    if (wasActive != record.isActive) {
+      _activeCount.value += record.isActive ? 1 : -1;
     }
+    _emit();
   }
 
-  /// Live, broadcast view of every tracked transfer (most-recently-updated
-  /// first), re-emitted on each status/progress change.
+  void _emit() {
+    if (_recordsController.isClosed) return;
+    if (_recordsController.hasListener) _recordsController.add(current);
+    _revision.value++;
+  }
+
+  /// Subscribe for every event. The UI reads [current] once per frame.
   Stream<List<TransferRecord>> get records => _recordsController.stream;
 
-  /// Current snapshot of tracked transfers, active ones first.
+  /// Keep insertion order within the active and finished groups.
   List<TransferRecord> get current {
-    final list = _records.values.toList();
-    list.sort((a, b) {
-      if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
-      return 0;
-    });
-    return list;
+    final rows = _records.values.toList(growable: false);
+    var active = 0;
+    var finished = _activeCount.value;
+    if (finished > 0 && finished < rows.length) {
+      for (final row in _records.values) {
+        rows[row.isActive ? active++ : finished++] = row;
+      }
+    }
+    return rows;
   }
 
   /// Enqueue a background download of [downloadUrl].
@@ -318,7 +345,9 @@ class TransferService {
     required String token,
     bool override = false,
   }) async {
+    final generation = _generation;
     final size = await _sizeOf(source);
+    _checkGeneration(generation);
     if (needsChunkedUpload(size)) {
       return _uploadChunked(
         client: client,
@@ -333,6 +362,7 @@ class TransferService {
       token: token,
       bytes: size.bytes,
     );
+    _checkGeneration(generation);
     await FileDownloader().enqueue(task);
     return task.taskId;
   }
@@ -407,16 +437,13 @@ class TransferService {
       client: client,
       remotePath: remotePath,
       reader: reader,
+      queue: _uploadQueue,
       id: id,
       override: override,
     );
     _chunkedTasks[id] = task;
-    _chunkedSubs[id] = task.updates.listen((record) {
-      _records[record.id] = record;
-      _emit();
-    });
-    _records[id] = task.snapshot;
-    _emit();
+    _chunkedSubs[id] = task.updates.listen(_put);
+    _put(task.snapshot);
     unawaited(task.start());
     return id;
   }
@@ -478,7 +505,9 @@ class TransferService {
     switch (record) {
       case TaskTransferRecord(:final task):
         if (task is UploadTask) {
+          final generation = _generation;
           await refreshUploadHeaders(task, token: token);
+          _checkGeneration(generation);
         } else {
           task.headers['Authorization'] = 'Bearer $token';
         }
@@ -500,7 +529,11 @@ class TransferService {
   Future<void> refreshUploadHeaders(UploadTask task,
       {required String token}) async {
     final bytes = await _measureUpload(task);
-    task.headers.addAll(singlePostHeaders(token: token, bytes: bytes));
+    task.headers.addAll(singlePostHeaders(
+      token: token,
+      bytes: bytes,
+      session: task.headers['X-File-Upload-Session'],
+    ));
   }
 
   /// The current byte length of an upload task's source. [UriUploadTask] is
@@ -544,6 +577,7 @@ class TransferService {
   /// byte from the old session remains on disk. Folder grants are released
   /// last, once no upload that could still read through one is left.
   Future<void> purgeAll() async {
+    _generation++;
     for (final task in _chunkedTasks.values) {
       task.cancel();
     }
@@ -553,6 +587,8 @@ class TransferService {
     }
     await FileDownloader().database.deleteAllRecords();
     _records.clear();
+    _sharedTargets.clear();
+    _activeCount.value = 0;
     _emit();
     await _purgeOpenCache();
     await _releaseFolderGrants(before: DateTime.now());
@@ -585,8 +621,11 @@ class TransferService {
   Stream<TaskUpdate> get updates => FileDownloader().updates;
 
   void dispose() {
+    _generation++;
     _updatesSub?.cancel();
     _pruneChunked((_) => true);
     _recordsController.close();
+    _activeCount.dispose();
+    _revision.dispose();
   }
 }

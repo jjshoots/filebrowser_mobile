@@ -1,9 +1,24 @@
 # Changelog
 
-All notable changes to this project are documented here. The release workflow
-(`.github/workflows/release.yml`) publishes a GitHub Release whenever the
-version in `pubspec.yaml` is bumped on `main`, and uses the matching `## x.y.z`
-section of this file as the release notes.
+## 1.0.0
+
+Ametsuyu Files brings FileBrowser Quantum to Android 7.0 and later on ARM64 devices.
+
+- Browse folders in a list or photo grid with light and dark themes. The app remembers your layout and sort order.
+- Search subfolders on Quantum 1.4.0 and 2.0.2, select multiple items, and manage shared links.
+- Play and seek through videos with download permission. Preview text files up to 1 MiB.
+- Upload folders, pause and resume large files, and retry interrupted transfers on Quantum 2.
+- Choose **Remember me** on a trusted device. Use **Lock** to require an unlock again.
+
+Large folders reuse sorted results, and the app limits concurrent chunked uploads to reduce memory use.
+See the [performance measurements](https://github.com/adacch1/ametsuyu-files/blob/v1.0.0/docs/performance.md) for the test workloads.
+
+### Installation
+
+Download `Ametsuyu-Files-arm64.apk`. You can verify it against `Ametsuyu-Files-arm64.apk.sha256`.
+
+**Warning:** Android cannot update an early debug build with the public release key.
+Before removing a test build, save app-local files and finish pending transfers. Uninstalling clears sign-in details and preferences.
 
 ## 0.4.1
 

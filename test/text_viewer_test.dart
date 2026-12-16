@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
@@ -26,6 +27,73 @@ FbResource _file(String name, int size) =>
 Widget _wrap(Widget child) => l10nWrap(child);
 
 void main() {
+  testWidgets('abort a growing log even when the server ignores Range',
+      (tester) async {
+    var sent = 0;
+    Stream<Uint8List> log() async* {
+      for (var i = 0; i < 64; i++) {
+        sent++;
+        yield Uint8List(65536);
+      }
+    }
+
+    final adapter = MockAdapter((_) => ResponseBody(log(), 200));
+    await tester.pumpWidget(_wrap(TextViewerScreen(
+      client: _client(adapter),
+      resource: _file('growing.log', 0),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Too large to preview'), findsOneWidget);
+    expect(sent, lessThan(24));
+    expect(adapter.requests.single.headers['Range'], 'bytes=0-1048576');
+    expect(adapter.requests.single.cancelToken?.isCancelled, isTrue);
+  });
+
+  testWidgets('show the complete text for a valid range response',
+      (tester) async {
+    final adapter =
+        MockAdapter((_) => ResponseBody.fromString('hello', 206, headers: {
+              'content-range': ['bytes 0-4/5']
+            }));
+    await tester.pumpWidget(_wrap(TextViewerScreen(
+      client: _client(adapter),
+      resource: _file('small.txt', 0),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('hello'), findsOneWidget);
+  });
+
+  testWidgets('never display a partial response as the whole file',
+      (tester) async {
+    final adapter =
+        MockAdapter((_) => ResponseBody.fromString('hello', 206, headers: {
+              'content-range': ['bytes 0-4/9200000']
+            }));
+    await tester.pumpWidget(_wrap(TextViewerScreen(
+      client: _client(adapter),
+      resource: _file('partial.txt', 4),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Too large to preview'), findsOneWidget);
+    expect(find.text('hello'), findsNothing);
+  });
+
+  testWidgets('a range on an empty file still opens', (tester) async {
+    final adapter =
+        MockAdapter((_) => ResponseBody.fromString('', 416, headers: {
+              'content-range': ['bytes */0']
+            }));
+    await tester.pumpWidget(_wrap(TextViewerScreen(
+      client: _client(adapter),
+      resource: _file('empty.txt', 0),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsNothing);
+    expect(find.textContaining('Could not load'), findsNothing);
+    expect(
+        find.textContaining('empty file', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('renders fetched text and requests the right URL',
       (tester) async {
     final adapter = MockAdapter((_) => ResponseBody.fromString(

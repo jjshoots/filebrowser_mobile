@@ -62,8 +62,8 @@ void main() {
     /// records every PATCH; copy/move return 200.
     (FileBrowserClient, MockAdapter) clientWith(Set<String> existing) {
       final adapter = MockAdapter((o) {
-        if (o.method == 'GET') {
-          // resourceExists probe: GET /api/resources?source=&path=<p>
+        if (o.method == 'HEAD' || o.method == 'GET') {
+          // resourceExists probe: HEAD /api/resources?source=&path=<p>
           final path = o.uri.queryParameters['path'] ?? '';
           return existing.contains(path)
               ? MockAdapter.json({'path': path})

@@ -4,9 +4,9 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../auth/auth_controller.dart';
+import 'ametsuyu_theme.dart';
 
-/// First-run setup: enter server URL + credentials. After a successful login
-/// they're stored securely and future opens use the biometric lock screen.
+/// Sign in for one session or remember the account on this device.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -20,6 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _user = TextEditingController();
   final _pass = TextEditingController();
   bool _obscure = true;
+  bool _rememberMe = false;
 
   @override
   void dispose() {
@@ -35,6 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
           baseUrl: _url.text,
           username: _user.text,
           password: _pass.text,
+          rememberMe: _rememberMe,
         );
   }
 
@@ -45,8 +47,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final busy = auth.stage == AuthStage.busy;
 
     return Scaffold(
-      appBar: AppBar(title: Text(loc.loginTitle)),
-      body: Center(
+      body: SafeArea(
+          child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
@@ -56,12 +58,26 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const AmetsuyuAvatar(size: 112),
+                  const SizedBox(height: 20),
+                  Text(loc.appTitle,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineLarge),
+                  const SizedBox(height: 6),
+                  Text(loc.loginTitle,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color:
+                              Theme.of(context).colorScheme.onSurfaceVariant)),
+                  const SizedBox(height: 32),
                   TextFormField(
                     controller: _url,
                     decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.dns_outlined),
                       labelText: loc.loginServerUrlLabel,
                       hintText: loc.loginServerUrlHint,
                     ),
+                    textInputAction: TextInputAction.next,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     validator: (v) {
@@ -77,8 +93,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _user,
-                    decoration:
-                        InputDecoration(labelText: loc.loginUsernameLabel),
+                    textInputAction: TextInputAction.next,
+                    autofillHints: const [AutofillHints.username],
+                    decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.person_outline_rounded),
+                        labelText: loc.loginUsernameLabel),
                     autocorrect: false,
                     validator: (v) => (v == null || v.trim().isEmpty)
                         ? loc.loginValidationRequired
@@ -88,7 +107,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextFormField(
                     controller: _pass,
                     obscureText: _obscure,
+                    autofillHints: const [AutofillHints.password],
+                    onFieldSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.lock_outline_rounded),
                       labelText: loc.loginPasswordLabel,
                       suffixIcon: IconButton(
                         icon: Icon(
@@ -103,10 +125,21 @@ class _LoginScreenState extends State<LoginScreen> {
                         ? loc.loginValidationRequired
                         : null,
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(loc.loginRemember),
+                    subtitle: Text(loc.loginRememberHint),
+                    value: _rememberMe,
+                    onChanged:
+                        busy ? null : (v) => setState(() => _rememberMe = v!),
+                  ),
+                  const SizedBox(height: 12),
                   if (auth.error != null) ...[
                     Text(auth.error!,
-                        style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
                     const SizedBox(height: 12),
                   ],
                   SizedBox(
@@ -127,14 +160,21 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
 
-/// Shown on subsequent launches: a single button to unlock with biometrics.
-class LockScreen extends StatelessWidget {
+/// Saved accounts still require a successful unlock before opting in.
+class LockScreen extends StatefulWidget {
   const LockScreen({super.key});
+
+  @override
+  State<LockScreen> createState() => _LockScreenState();
+}
+
+class _LockScreenState extends State<LockScreen> {
+  bool _staySignedIn = false;
 
   @override
   Widget build(BuildContext context) {
@@ -142,44 +182,65 @@ class LockScreen extends StatelessWidget {
     final auth = context.watch<AuthController>();
     final busy = auth.stage == AuthStage.busy;
     return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.lock_outline, size: 64),
-            const SizedBox(height: 16),
-            Text(loc.lockTitle),
-            const SizedBox(height: 24),
-            if (auth.error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Text(auth.error!,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AmetsuyuAvatar(size: 120),
+                  const SizedBox(height: 16),
+                  Text(loc.lockTitle,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 24),
+                  if (auth.error != null)
+                    Text(auth.error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: CheckboxListTile(
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text(loc.lockStaySignedIn),
+                      subtitle: Text(loc.lockStaySignedInHint),
+                      value: _staySignedIn,
+                      onChanged: busy
+                          ? null
+                          : (v) => setState(() => _staySignedIn = v!),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => auth.unlockWithBiometrics(
+                              staySignedIn: _staySignedIn),
+                      icon: const Icon(Icons.fingerprint),
+                      label: Text(loc.lockUnlock),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => auth.signOut(forget: true),
+                    child: Text(loc.lockUseDifferentServer),
+                  ),
+                ],
               ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed:
-                  busy ? null : () => context.read<AuthController>().unlockWithBiometrics(),
-              icon: const Icon(Icons.fingerprint),
-              label: Text(loc.lockUnlock),
             ),
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () => context.read<AuthController>().signOut(forget: true),
-              child: Text(loc.lockUseDifferentServer),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Shown after login when the server exposes several sources and none is
-/// remembered: a simple list to pick the one to browse. The choice is persisted
-/// (see [AuthController.selectSource]) and restored on later launches.
+/// Choose a source if the account has several and no saved selection.
 class SourceSelectScreen extends StatelessWidget {
   const SourceSelectScreen({super.key});
 
@@ -188,16 +249,22 @@ class SourceSelectScreen extends StatelessWidget {
     final auth = context.watch<AuthController>();
     final sources = auth.availableSources;
     return Scaffold(
-      appBar: AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
+      appBar:
+          AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
       body: ListView.separated(
+        padding: const EdgeInsets.all(16),
         itemCount: sources.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (_, i) => ListTile(
-          leading: const Icon(Icons.storage_outlined),
-          title: Text(sources[i]),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => context.read<AuthController>().selectSource(sources[i]),
-        ),
+        separatorBuilder: (_, __) => const SizedBox(height: 6),
+        itemBuilder: (_, i) => Card(
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              minTileHeight: 76,
+              leading: const CircleAvatar(child: Icon(Icons.storage_rounded)),
+              title: Text(sources[i]),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  context.read<AuthController>().selectSource(sources[i]),
+            )),
       ),
     );
   }
