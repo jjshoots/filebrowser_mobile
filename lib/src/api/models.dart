@@ -1,5 +1,33 @@
 // Data models mirroring File Browser's `/api/resources` responses.
 
+import 'dart:convert';
+
+/// A file name must stay within the folder you selected.
+bool isSafeFileName(String name) =>
+    name.trim().isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains(_invalidName);
+
+final _invalidName = RegExp(r'[/\\\x00-\x1f\x7f]');
+
+// Quantum 2 can resolve a literal backslash to a different folder.
+final _invalidRemotePath = RegExp(r'[\x00\\]|(^|/)\.{1,2}(/|$)');
+
+bool isUsableRemotePath(String path) =>
+    path.isNotEmpty && path != '/' && !_invalidRemotePath.hasMatch(path);
+
+bool _isRemoteName(String name) =>
+    !name.contains('/') && isUsableRemotePath(name);
+
+/// Escape names for local storage without changing the remote request.
+String localDownloadName(String name) {
+  if (!_isRemoteName(name)) throw ArgumentError('Invalid file name.');
+  if (isSafeFileName(name)) return name;
+  if (name.trim().isEmpty) return Uri.encodeComponent(name);
+  return name.replaceAllMapped(_invalidName, (m) => Uri.encodeComponent(m[0]!));
+}
+
 /// Sort dimensions, mirroring the File Browser web UI's column sorts.
 enum SortKey { name, size, modified }
 
@@ -71,11 +99,13 @@ class FbResource {
     this.type,
     this.extension,
     this.items = const [],
+    this.hasSkippedItems = false,
   });
 
   /// Server-relative path, e.g. `/photos/img.jpg`.
   final String path;
   final String name;
+  String get displayName => isSafeFileName(name) ? name : jsonEncode(name);
   late final String lowercaseName = name.toLowerCase();
   final int size;
   final bool isDir;
@@ -93,17 +123,19 @@ class FbResource {
 
   /// Children, populated only when [isDir] is true and this is a listing.
   final List<FbResource> items;
+  final bool hasSkippedItems;
 
-  factory FbResource.fromJson(Map<String, dynamic> json) => _parse(json);
+  factory FbResource.fromJson(Map<String, dynamic> json) =>
+      _parse(json, (json['name'] ?? '') as String);
 
-  static FbResource _parse(Map<String, dynamic> json, [String? prefix]) {
-    final name = (json['name'] ?? '') as String;
+  static FbResource _parse(Map<String, dynamic> json, String name,
+      [String? prefix]) {
     final type = json['type'] as String?;
     final isDir = type == 'directory' || (json['isDir'] ?? false) as bool;
     final rawPath = json['path'];
     final String path;
     if (prefix != null && (rawPath is! String || rawPath.isEmpty)) {
-      path = type == 'directory' ? '$prefix$name/' : '$prefix$name';
+      path = isDir ? '$prefix$name/' : '$prefix$name';
     } else {
       path = (rawPath ?? '') as String;
     }
@@ -111,25 +143,34 @@ class FbResource {
     final folders = json['folders'];
     final files = json['files'];
     final List<FbResource> items;
-    if (folders is List || files is List) {
+    var skipped = false;
+    final split = folders is List || files is List;
+    if (split || json['items'] is List) {
       // Quantum omits child paths. Share the prefix without copying maps.
       final base = path.endsWith('/') ? path : '$path/';
       final merged = <FbResource>[];
-      for (final group in [folders, files]) {
+      for (final group in split ? [folders, files] : [json['items']]) {
         if (group is! List) continue;
         for (final raw in group) {
-          if (raw is Map<String, dynamic>) merged.add(_parse(raw, base));
+          if (raw is! Map<String, dynamic>) {
+            skipped = true;
+            continue;
+          }
+          final child = raw['name'];
+          final target = raw['path'];
+          if (child is! String ||
+              !_isRemoteName(child) ||
+              (target != null && target != '' &&
+                  (target is! String || !isUsableRemotePath(target)))) {
+            skipped = true;
+            continue;
+          }
+          merged.add(_parse(raw, child, base));
         }
       }
       items = merged;
     } else {
-      final rawItems = json['items'];
-      items = rawItems is List
-          ? rawItems
-              .whereType<Map<String, dynamic>>()
-              .map(FbResource.fromJson)
-              .toList()
-          : const [];
+      items = const [];
     }
 
     return FbResource(
@@ -141,6 +182,7 @@ class FbResource {
       type: type,
       extension: json['extension'] as String?,
       items: items,
+      hasSkippedItems: skipped,
     );
   }
 

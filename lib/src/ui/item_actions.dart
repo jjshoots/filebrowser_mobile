@@ -58,8 +58,9 @@ class ItemActions {
   /// returns it (or null if the session is gone). Call immediately before
   /// enqueuing. Reads [client] after the refresh — see the getter's note.
   Future<String?> _freshToken() async {
+    final original = auth.client;
     await auth.ensureFreshSession();
-    return client.token;
+    return auth.client == original ? original?.token : null;
   }
 
   // --- download / open-with --------------------------------------------------
@@ -71,13 +72,13 @@ class ItemActions {
     final choice = await chooseSaveLocation(context);
     if (choice == null || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    final url =
+        client.rawDownloadUri(item.path, algo: item.isDir ? 'zip' : null);
     final token = await _freshToken();
     if (token == null) {
       showErrorSnackBar(messenger, loc.errorSessionExpiredDownload);
       return;
     }
-    final url =
-        client.rawDownloadUri(item.path, algo: item.isDir ? 'zip' : null);
     await transfers.download(
       downloadUrl: url,
       token: token,
@@ -94,7 +95,10 @@ class ItemActions {
   Future<void> openWith(BuildContext context, FbResource item) async {
     final messenger = ScaffoldMessenger.of(context);
     final loc = AppLocalizations.of(context);
+    final drive = client;
+    final url = drive.rawDownloadUri(item.path);
     final token = await _freshToken();
+    if (auth.client != drive) return;
     if (token == null) {
       showErrorSnackBar(messenger, loc.errorSessionExpiredOpen);
       return;
@@ -103,11 +107,13 @@ class ItemActions {
         SnackBar(content: Text(loc.browserOpeningItem(item.name))));
     try {
       final path = await transfers.downloadToCache(
-        downloadUrl: client.rawDownloadUri(item.path),
+        downloadUrl: url,
         token: token,
         filename: item.name,
       );
+      if (auth.client != drive) return;
       final result = await OpenFilex.open(path);
+      if (!messenger.mounted) return;
       if (result.type == ResultType.done) return;
       showErrorSnackBar(
         messenger,
@@ -116,6 +122,7 @@ class ItemActions {
             : loc.browserCouldNotOpen(item.name, result.message),
       );
     } catch (e) {
+      if (!messenger.mounted) return;
       showErrorSnackBar(messenger, loc.browserCouldNotOpen(item.name, '$e'));
     }
   }
@@ -255,11 +262,12 @@ class ItemActions {
   /// open-with cache, purged on next launch — then passed to `share_plus`
   /// (which ships its own Android `FileProvider`; no manifest config needed).
   /// Selections above [shareSizeWarnBytes] get a confirmation first.
-  Future<void> shareNative(
-      BuildContext context, List<FbResource> items) async {
+  Future<void> shareNative(BuildContext context, List<FbResource> items) async {
     // Folders would need a server-side zip first; the UI never offers them
     // here (see [shareOptionsFor]) — this guard just keeps the API safe.
     if (items.isEmpty || items.any((item) => item.isDir)) return;
+    final drive = client;
+    final generation = transfers.generation;
     final loc = AppLocalizations.of(context);
     final total = items.fold<int>(0, (sum, item) => sum + item.size);
     if (total > shareSizeWarnBytes) {
@@ -277,15 +285,19 @@ class ItemActions {
     try {
       final files = <XFile>[];
       for (final item in items) {
+        if (generation != transfers.generation) return;
         files.add(XFile(await transfers.downloadToCache(
-          downloadUrl: client.rawDownloadUri(item.path),
+          downloadUrl: drive.rawDownloadUri(item.path),
           token: token,
           filename: item.name,
         )));
       }
+      if (generation != transfers.generation) return;
+      if (!messenger.mounted || auth.client == null) return;
       messenger.hideCurrentSnackBar();
       await SharePlus.instance.share(ShareParams(files: files));
     } catch (e) {
+      if (!messenger.mounted) return;
       showErrorSnackBar(messenger, loc.shareCouldNotSend('$e'));
     }
   }
@@ -343,6 +355,10 @@ class ItemActions {
     }
     if (!context.mounted) return false;
     final messenger = ScaffoldMessenger.of(context);
+    if (!isSafeFileName(newName)) {
+      showErrorSnackBar(messenger, loc.invalidFileName);
+      return false;
+    }
     final parent = p.posix.dirname(item.path);
     final dest = p.posix.join(parent == '.' ? '/' : parent, newName);
     try {
@@ -468,8 +484,8 @@ class ItemActions {
     }
   }
 
-  Widget _sheetTile(
-          BuildContext sheetCtx, IconData icon, String label, _ItemAction action) =>
+  Widget _sheetTile(BuildContext sheetCtx, IconData icon, String label,
+          _ItemAction action) =>
       ListTile(
         leading: Icon(icon),
         title: Text(label),
@@ -529,8 +545,7 @@ class ItemActionsMenu extends StatelessWidget {
         if (actions.canModify) ...[
           _menuItem(_MenuChoice.rename, Icons.drive_file_rename_outline,
               loc.actionRename),
-          _menuItem(
-              _MenuChoice.delete, Icons.delete_outline, loc.actionDelete),
+          _menuItem(_MenuChoice.delete, Icons.delete_outline, loc.actionDelete),
         ],
       ],
     );

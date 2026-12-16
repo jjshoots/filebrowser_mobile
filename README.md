@@ -34,7 +34,7 @@ The app uses `net.ametsuyu.files`, so you can keep the community client installe
 1. Download and open `Ametsuyu-Files-arm64.apk` on your device.
 2. Open **Ametsuyu Files**. Enter your server's HTTPS address, username, and password.
 3. On a trusted device, select **Remember me** to sign in automatically. Leave it unchecked for a temporary session.
-4. Tap **Continue**. If you have multiple sources, choose one to browse.
+4. Tap **Continue**. If your account has multiple drives, choose one to browse.
 
 To require an unlock again, open the account menu and choose **Lock**. To remove saved credentials, choose **Sign out & forget**.
 
@@ -42,6 +42,8 @@ To require an unlock again, open the account menu and choose **Lock**. To remove
 
 | Task | How to do it |
 | --- | --- |
+| Switch drives | In **Files**, tap the drive name and select another drive. To refresh the list, open the account menu and choose **Switch drive**. |
+| Return to a folder | Press **Back** or tap the folder arrow. The app restores your scroll position in the parent folder. |
 | Find a file | Enter at least three characters in **Search files** to search the open folder and its subfolders. |
 | Browse photos | Switch to **Grid view**. Tap a photo, swipe through the gallery, or pinch to zoom. |
 | Organize a folder | Touch and hold an item, then select more items to copy, move, delete, or download together. |
@@ -49,11 +51,15 @@ To require an unlock again, open the account menu and choose **Lock**. To remove
 | Send a copy | Select files and share them through another Android app. You can also share files into Ametsuyu Files to upload them. |
 | Check an upload | Open **Transfers** to view progress or retry a failed transfer. Return to **Files** without losing your place. |
 
+Each drive corresponds to a Quantum source. If you select **Remember me**, the app reopens your last drive after sign-in.
+Switching drives keeps pending transfers on their original drive.
+
 The app remembers your layout and sort order. It supports light and dark themes and requests the highest refresh rate at your screen resolution.
 
 ### Transfers and previews
 
 Downloads and small uploads with a known size can continue in the background.
+If you share files from another app, keep Ametsuyu Files open until the upload finishes. Android can revoke temporary file access.
 For files over 10 MiB or files without a reliable size, keep the app running.
 The app uploads two large files at a time. Use **Pause** and **Resume** to continue from the last completed chunk.
 

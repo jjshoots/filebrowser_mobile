@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/painting.dart' show PaintingBinding;
+import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart'
     show Listenable, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:path/path.dart' as p;
@@ -10,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/filebrowser_client.dart';
 import '../data/local_tree.dart';
+import '../data/preferences_store.dart';
+import '../api/models.dart';
 import 'chunked_upload_task.dart';
 import 'transfer_record.dart';
 import 'upload_source.dart';
@@ -25,7 +30,8 @@ import 'upload_source.dart';
 /// `''`). Any other location nests under the chosen folder's own name so files
 /// still land grouped, rather than spilling into the Downloads root.
 String sharedDownloadsSubdir(String absoluteDir) {
-  final segs = p.split(absoluteDir).where((s) => s.isNotEmpty && s != '/').toList();
+  final segs =
+      p.split(absoluteDir).where((s) => s.isNotEmpty && s != '/').toList();
   final idx = segs.lastIndexWhere(
       (s) => s.toLowerCase() == 'download' || s.toLowerCase() == 'downloads');
   if (idx >= 0) return segs.sublist(idx + 1).join('/');
@@ -113,10 +119,16 @@ final class UriChunkReader implements ChunkReader {
 class TransferService {
   /// [localTree] reads files of a picked device folder (content URIs); it
   /// defaults to the platform channel and is replaced only in tests.
-  TransferService({LocalTree? localTree})
-      : _localTree = localTree ?? ChannelLocalTree();
+  TransferService({LocalTree? localTree, PreferencesStore? prefs})
+      : _prefs = prefs,
+        _owner = prefs?.transferOwner ?? const Uuid().v4(),
+        _localTree = localTree ?? ChannelLocalTree();
 
   final LocalTree _localTree;
+  final PreferencesStore? _prefs;
+  String _owner;
+
+  int get generation => _generation;
 
   static const _group = 'filebrowser';
   // A separate, untracked group for the short-lived open-with cache fetch, so
@@ -159,16 +171,18 @@ class TransferService {
     final startedAt = DateTime.now();
     // configureNotification is synchronous and fluent (returns FileDownloader).
     FileDownloader().configureNotification(
-      running: const TaskNotification('Transferring', '{filename}'),
-      complete: const TaskNotification('Done', '{filename}'),
-      error: const TaskNotification('Failed', '{filename}'),
+      running: const TaskNotification('Ametsuyu Files', 'Transfer in progress'),
+      complete: const TaskNotification('Ametsuyu Files', 'Transfer complete'),
+      error: const TaskNotification('Ametsuyu Files', 'Transfer failed'),
       progressBar: true,
     );
     // Fold every status/progress update into the in-memory record map so the
     // UI sees a single, merged view per task.
     _updatesSub = FileDownloader().updates.listen(_ingest);
-    // Persist task records so progress/state survives process death.
-    await FileDownloader().trackTasks();
+    if (_prefs?.transferOwner == null) await _prefs?.setTransferOwner(_owner);
+    // The optional history database stores bearer headers. Remove legacy rows.
+    await FileDownloader().ready;
+    await FileDownloader().database.deleteAllRecords();
     // Open-with cache files handed to other apps are never individually
     // deleted (the receiving app may still be reading them). Purge last
     // session's leftovers on startup so they can't accumulate unbounded.
@@ -185,6 +199,7 @@ class TransferService {
   }
 
   void _ingest(TaskUpdate update) {
+    if (update.task.group != _group || update.task.metaData != _owner) return;
     final id = update.task.taskId;
     final prev = _records[id];
     _put(applyTaskUpdate(prev is TaskTransferRecord ? prev : null, update));
@@ -276,12 +291,11 @@ class TransferService {
   }) async {
     final task = DownloadTask(
       url: downloadUrl.toString(),
-      // Strip any path segments from the server-supplied name so a hostile
-      // server can't steer the write outside the target dir via `../`.
-      filename: p.basename(filename),
+      filename: localDownloadName(filename),
       baseDirectory: BaseDirectory.applicationDocuments,
       headers: {'Authorization': 'Bearer $token'},
       group: _group,
+      metaData: _owner,
       updates: Updates.statusAndProgress,
       allowPause: true,
       retries: 3,
@@ -305,10 +319,10 @@ class TransferService {
   }) async {
     final task = DownloadTask(
       url: downloadUrl.toString(),
-      filename: p.basename(filename),
+      filename: localDownloadName(filename),
       headers: {'Authorization': 'Bearer $token'},
       baseDirectory: BaseDirectory.temporary,
-      directory: _openDir,
+      directory: '$_openDir/${const Uuid().v4()}',
       group: _openGroup,
       updates: Updates.status,
       retries: 1,
@@ -370,12 +384,18 @@ class TransferService {
   /// The size to route on. The provider's stated size is trusted only when
   /// it is positive; otherwise the file is measured through [LocalTree].
   Future<UploadSize> _sizeOf(UploadSource source) async => switch (source) {
-        PathUploadSource(:final path) =>
-          (bytes: await File(path).length(), pluginKnowsSize: true),
-        UriUploadSource(:final size?) when size > 0 =>
-          (bytes: size, pluginKnowsSize: true),
-        UriUploadSource(:final uri) =>
-          (bytes: await _localTree.size(uri), pluginKnowsSize: false),
+        PathUploadSource(:final path) => (
+            bytes: await File(path).length(),
+            pluginKnowsSize: true
+          ),
+        UriUploadSource(:final size?) when size > 0 => (
+            bytes: size,
+            pluginKnowsSize: true
+          ),
+        UriUploadSource(:final uri) => (
+            bytes: await _localTree.size(uri),
+            pluginKnowsSize: false
+          ),
       };
 
   ChunkReader _readerFor(UploadSource source) => switch (source) {
@@ -407,6 +427,7 @@ class TransferService {
           post: 'binary',
           headers: singlePostHeaders(token: token, bytes: bytes),
           group: _group,
+          metaData: _owner,
           updates: Updates.statusAndProgress,
           retries: 3,
         );
@@ -420,6 +441,7 @@ class TransferService {
           headers: singlePostHeaders(
               token: token, bytes: bytes, contentDispositionName: name),
           group: _group,
+          metaData: _owner,
           updates: Updates.statusAndProgress,
           retries: 3,
         );
@@ -432,7 +454,8 @@ class TransferService {
     required ChunkReader reader,
     required bool override,
   }) {
-    final id = 'chunked-${_chunkedSeq++}-${DateTime.now().microsecondsSinceEpoch}';
+    final id =
+        'chunked-${_chunkedSeq++}-${DateTime.now().microsecondsSinceEpoch}';
     final task = ChunkedUploadTask(
       client: client,
       remotePath: remotePath,
@@ -492,18 +515,26 @@ class TransferService {
   }
 
   /// Restart a failed/canceled transfer. A background task is re-enqueued
-  /// with its auth header refreshed from [token] (the original task object is
+  /// with its auth header refreshed from [client] (the original task object is
   /// reused — mutable header map — so its notification and identity are
   /// preserved); a chunked upload restarts from offset 0 and authenticates
-  /// through its client, so [token] is not needed there.
+  /// through its client.
   ///
   /// A single-POST upload also gets its declared total measured again
   /// ([refreshUploadHeaders]): the file may have changed since it was first
   /// enqueued, and a stale total makes the server place nothing. When the
   /// source can no longer be measured, nothing is enqueued and this throws.
-  Future<String> retry(TransferRecord record, {required String token}) async {
+  Future<String> retry(TransferRecord record,
+      {required FileBrowserClient client}) async {
     switch (record) {
       case TaskTransferRecord(:final task):
+        final token = client.token;
+        if (token == null ||
+            task.group != _group ||
+            task.metaData != _owner ||
+            !client.acceptsTransferUrl(task.url, upload: task is UploadTask)) {
+          throw StateError('This transfer belongs to a different session.');
+        }
         if (task is UploadTask) {
           final generation = _generation;
           await refreshUploadHeaders(task, token: token);
@@ -570,27 +601,36 @@ class TransferService {
     }
   }
 
-  /// Wipe all transfer state — for "sign out & forget". Cancels every active
-  /// task in both groups, deletes the persisted task-record database (whose
-  /// records carry `Authorization: Bearer` headers), clears the in-memory
-  /// view, and purges the open-with cache. After this no token or downloaded
-  /// byte from the old session remains on disk. Folder grants are released
-  /// last, once no upload that could still read through one is left.
+  /// Rotate ownership before cancellation so late callbacks cannot restore old tasks.
   Future<void> purgeAll() async {
     _generation++;
+    _owner = const Uuid().v4();
     for (final task in _chunkedTasks.values) {
       task.cancel();
     }
     _pruneChunked((_) => true);
-    for (final group in const [_group, _openGroup]) {
-      await FileDownloader().reset(group: group);
-    }
-    await FileDownloader().database.deleteAllRecords();
     _records.clear();
     _sharedTargets.clear();
     _activeCount.value = 0;
     _emit();
+    await _prefs?.setTransferOwner(_owner);
+    for (final group in const [_group, _openGroup]) {
+      await FileDownloader().cancelAll(group: group);
+      await FileDownloader().reset(group: group);
+    }
+    await FileDownloader().database.deleteAllRecords();
     await _purgeOpenCache();
+    for (final name in ['share_plus', 'file_picker']) {
+      await _purgeCacheDirectory(name);
+    }
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    try {
+      await CachedNetworkImageProvider.defaultCacheManager.emptyCache();
+    } on Exception {
+      // Session keys also isolate previews if Android can't delete a cached file.
+    }
     await _releaseFolderGrants(before: DateTime.now());
   }
 
@@ -607,10 +647,12 @@ class TransferService {
   }
 
   /// Delete the open-with cache sub-directory and everything in it.
-  Future<void> _purgeOpenCache() async {
+  Future<void> _purgeOpenCache() => _purgeCacheDirectory(_openDir);
+
+  Future<void> _purgeCacheDirectory(String name) async {
     try {
       final tmp = await getTemporaryDirectory();
-      final dir = Directory(p.join(tmp.path, _openDir));
+      final dir = Directory(p.join(tmp.path, name));
       if (dir.existsSync()) await dir.delete(recursive: true);
     } catch (_) {
       // Best-effort cleanup; a failure here is not user-visible.

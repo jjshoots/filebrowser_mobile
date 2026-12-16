@@ -265,7 +265,7 @@ abstract class AppLocalizations {
   /// Validator message when the server URL is not https
   ///
   /// In en, this message translates to:
-  /// **'Enter an HTTPS server address.'**
+  /// **'Enter an HTTPS address without credentials, a query, or a fragment.'**
   String get loginValidationHttpsOnly;
 
   /// Save the account and sign in automatically
@@ -328,11 +328,23 @@ abstract class AppLocalizations {
   /// **'Use a different server'**
   String get lockUseDifferentServer;
 
-  /// Source selection screen app bar title
+  /// Drive picker title
   ///
   /// In en, this message translates to:
-  /// **'Choose a source'**
+  /// **'Choose a drive'**
   String get sourceSelectTitle;
+
+  /// Open the drive picker from Files
+  ///
+  /// In en, this message translates to:
+  /// **'Switch drive'**
+  String get switchDrive;
+
+  /// Drive discovery found no alternatives
+  ///
+  /// In en, this message translates to:
+  /// **'Your server lists no other drives for this account.'**
+  String get noOtherDrives;
 
   /// Lock action labelled with the signed-in username
   ///
@@ -345,6 +357,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Files'**
   String get breadcrumbsRoot;
+
+  /// A file name contains a path or invalid characters
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a file or folder name without path separators or control characters.'**
+  String get invalidFileName;
+
+  /// The server returned unusable entries in a folder listing
+  ///
+  /// In en, this message translates to:
+  /// **'Some items have invalid paths and can’t be shown.'**
+  String get skippedPaths;
 
   /// Title of the root folder
   ///

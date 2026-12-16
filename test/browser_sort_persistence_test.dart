@@ -10,7 +10,6 @@ import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import 'support/l10n.dart';
 import 'support/mock_adapter.dart';
@@ -68,8 +67,6 @@ void main() {
 
   setUp(() {
     // Stub the share plugin so BrowserScreen.initState's intake is inert.
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
   });
 
   testWidgets('changing sort persists the choice via PreferencesStore',

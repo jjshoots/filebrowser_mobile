@@ -1,3 +1,4 @@
+import 'filebrowser_client.dart';
 import 'models.dart';
 
 /// Builds the human-facing public share-page URL: `<baseUrl>/public/share/<hash>`.
@@ -8,11 +9,8 @@ import 'models.dart';
 /// it's the link a user hands to someone else. Tolerates a trailing slash (or
 /// several) on [baseUrl]. PURE — see `share_link_test.dart`.
 String publicShareUrl(String baseUrl, String hash) {
-  var b = baseUrl.trim();
-  while (b.endsWith('/')) {
-    b = b.substring(0, b.length - 1);
-  }
-  return '$b/public/share/$hash';
+  final base = FileBrowserClient.normalizeBase(baseUrl);
+  return '$base/public/share/${Uri.encodeComponent(hash)}';
 }
 
 /// Expiry units offered in the create-share dialog.

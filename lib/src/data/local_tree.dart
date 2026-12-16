@@ -1,6 +1,8 @@
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/services.dart';
 
+import '../api/models.dart';
+
 /// A device folder the user picked, kept as its Storage Access Framework tree
 /// URI. The URI carries the read grant; a plain path derived from it does not,
 /// which is why a `dart:io` walk of a picked folder sees no media files under
@@ -95,8 +97,9 @@ class ChannelLocalTree implements LocalTree {
         if (uri == null) return null;
         final name = await _channel
             .invokeMethod<String>('name', {'treeUri': uri.toString()});
-        if (name == null || name.isEmpty) {
-          throw const LocalTreeException('pick: the folder has no name');
+        if (name == null || !isSafeFileName(name)) {
+          throw const LocalTreeException(
+              'The provider returned an invalid folder name.');
         }
         return LocalTreeRoot(uri: uri, name: name);
       });
@@ -136,11 +139,10 @@ class ChannelLocalTree implements LocalTree {
       });
 
   @override
-  Future<void> releaseGrants({required DateTime before}) =>
-      _guard(
-          'releaseGrants',
-          () => _channel.invokeMethod<void>('releaseGrants',
-              {'beforeMillis': before.millisecondsSinceEpoch}));
+  Future<void> releaseGrants({required DateTime before}) => _guard(
+      'releaseGrants',
+      () => _channel.invokeMethod<void>(
+          'releaseGrants', {'beforeMillis': before.millisecondsSinceEpoch}));
 
   /// Maps every platform failure to [LocalTreeException], so callers handle
   /// one type and no failure can pass as an empty result.
@@ -170,8 +172,9 @@ class ChannelLocalTree implements LocalTree {
     final segments = relativePath.split('/');
     if (relativePath.isEmpty ||
         relativePath.startsWith('/') ||
-        segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
-      throw LocalTreeException('list: unsafe path "$relativePath"');
+        segments.any((s) => !isSafeFileName(s))) {
+      throw const LocalTreeException(
+          'The provider returned an invalid file path.');
     }
     return LocalTreeFile(
       uri: Uri.parse(uri),

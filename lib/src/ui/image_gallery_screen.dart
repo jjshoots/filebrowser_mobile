@@ -126,9 +126,11 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
             const Center(child: CircularProgressIndicator()),
         builder: (context, i) {
           final item = _images[i];
+          final url = widget.client.previewUri(item.path, size: 'large');
           return PhotoViewGalleryPageOptions(
             imageProvider: CachedNetworkImageProvider(
-              widget.client.previewUri(item.path, size: 'large').toString(),
+              url.toString(),
+              cacheKey: widget.client.previewCacheKey(url),
               headers: widget.client.authHeaders,
             ),
             minScale: PhotoViewComputedScale.contained,

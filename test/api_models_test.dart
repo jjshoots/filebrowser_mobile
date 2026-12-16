@@ -160,6 +160,65 @@ void main() {
   });
 
   group('FbResource quantum directory shape', () {
+    test('escapes only the local copy and rejects paths', () {
+      expect(localDownloadName('Đồ án 2026.txt'), 'Đồ án 2026.txt');
+      expect(localDownloadName('two\nlines.txt'), 'two%0Alines.txt');
+      expect(localDownloadName('  '), '%20%20');
+      for (final name in ['', '.', '..', '../file', r'2026\Q1.txt', 'a\u0000b']) {
+        expect(() => localDownloadName(name), throwsArgumentError);
+      }
+    });
+
+    test('keeps remote names that Android cannot use for a local copy', () {
+      final dir = FbResource.fromJson(const {
+        'path': '/shared/',
+        'folders': [
+          {'name': 'Team\nEurope', 'type': 'directory'},
+        ],
+        'files': [
+          {'name': 'two\nlines.txt'},
+          {'name': '  '},
+          {'name': 'normal.jpg'},
+        ],
+      });
+      expect(dir.items.map((item) => item.path), [
+        '/shared/Team\nEurope/',
+        '/shared/two\nlines.txt',
+        '/shared/  ',
+        '/shared/normal.jpg',
+      ]);
+      expect(dir.items.first.name, 'Team\nEurope');
+      expect(dir.items.first.displayName, r'"Team\nEurope"');
+      expect(dir.items[2].displayName, '"  "');
+      expect(isSafeFileName(dir.items.first.name), isFalse);
+    });
+
+    test('skips invalid entries individually in both listing formats', () {
+      for (final group in ['files', 'items']) {
+        final dir = FbResource.fromJson({
+          'path': '/',
+          group: [
+            {'name': 'first.txt', 'path': '/first.txt'},
+            {'name': '..'},
+            {'name': '.'},
+            {'name': '../child'},
+            {'name': r'..\child'},
+            {'name': r'Team\Europe'},
+            {'name': 'alias', 'path': r'/2026\Q1.txt'},
+            {'name': 'nested/child'},
+            {'name': 'bad\u0000name'},
+            {'name': 'bad path', 'path': '/folder/../other'},
+            {'name': ''},
+            {'name': null},
+            {'name': 42},
+            {'name': 'last.txt', 'path': '/last.txt'},
+          ],
+        });
+        expect(dir.items.map((item) => item.name), ['first.txt', 'last.txt']);
+        expect(dir.hasSkippedItems, isTrue);
+      }
+    });
+
     test('merges folders+files into items and computes child paths', () {
       final dir = FbResource.fromJson({
         'name': 'photos',

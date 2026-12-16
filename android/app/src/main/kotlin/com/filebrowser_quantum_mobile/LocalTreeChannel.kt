@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.UriPermission
 import android.database.Cursor
 import android.net.Uri
-import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Log
@@ -76,7 +75,7 @@ class LocalTreeChannel private constructor(context: Context) :
             // Throwable, not Exception: an OutOfMemoryError (10 MiB buffer) or a
             // StackOverflowError (deep tree) on the background queue would
             // otherwise crash the app instead of failing this one call.
-            result.error("local_tree", e.message ?: e.javaClass.simpleName, null)
+            result.error("local_tree", "Android could not read the selected file or folder.", null)
         }
     }
 
@@ -85,12 +84,10 @@ class LocalTreeChannel private constructor(context: Context) :
         val root = DocumentsContract.buildDocumentUriUsingTree(
             treeUri, DocumentsContract.getTreeDocumentId(treeUri)
         )
-        val cursor = resolver.query(root, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
-            ?: error("cannot read the folder name")
-        return cursor.use {
+        return resolver.query(root, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
             if (!it.moveToFirst() || it.isNull(0)) error("the folder has no name")
             it.getString(0)
-        }
+        } ?: error("cannot read the folder name")
     }
 
     /** Every file below [treeUri], as `{uri, relativePath, size}` maps. */
@@ -112,9 +109,7 @@ class LocalTreeChannel private constructor(context: Context) :
         out: MutableList<Map<String, Any?>>,
     ) {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
-        val cursor = resolver.query(children, PROJECTION, null, null, null)
-            ?: error("cannot list \"${prefix.ifEmpty { "/" }}\"")
-        cursor.use { c ->
+        resolver.query(children, PROJECTION, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1)
                 if (isSkipped(name, c.getInt(4))) continue
@@ -132,7 +127,7 @@ class LocalTreeChannel private constructor(context: Context) :
                     )
                 )
             }
-        }
+        } ?: error("Android could not list the selected folder.")
     }
 
     /** `COLUMN_SIZE`, or null when the provider states none or a negative one. */
@@ -148,9 +143,8 @@ class LocalTreeChannel private constructor(context: Context) :
     private fun isSkipped(name: String?, flags: Int): Boolean {
         if (name.isNullOrEmpty() || name.startsWith(".")) return true
         // A provider that sends a `/` in a name would add path segments.
-        if (name.contains('/')) return true
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-            flags and Document.FLAG_VIRTUAL_DOCUMENT != 0
+        if (name.any { it == '/' || it == '\\' || it.isISOControl() }) return true
+        return flags and Document.FLAG_VIRTUAL_DOCUMENT != 0
     }
 
     /**
@@ -211,7 +205,7 @@ class LocalTreeChannel private constructor(context: Context) :
         try {
             resolver.releasePersistableUriPermission(permission.uri, flags)
         } catch (e: SecurityException) {
-            Log.w(TAG, "could not release a folder grant: ${e.message}")
+            Log.w(TAG, "Could not release a folder grant.")
         }
     }
 

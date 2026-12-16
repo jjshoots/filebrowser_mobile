@@ -10,7 +10,6 @@ import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import 'support/l10n.dart';
 import 'support/mock_adapter.dart';
@@ -42,8 +41,6 @@ void main() {
 
   setUp(() {
     // Stub the share plugin so BrowserScreen.initState's intake is inert.
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
   });
 
   /// Builds the screen and returns the adapter so tests can count DELETEs.
@@ -55,9 +52,9 @@ void main() {
       if (o.method == 'DELETE') return MockAdapter.text('');
       return _listing(o);
     });
-    final client = FileBrowserClient(
-        baseUrl: 'https://demo.example.com', adapter: adapter)
-      ..adoptToken('tok');
+    final client =
+        FileBrowserClient(baseUrl: 'https://demo.example.com', adapter: adapter)
+          ..adoptToken('tok');
     final auth = _FakeAuth(client,
         FbUser(username: 'u', canCreate: true, canModify: canModify), prefs);
     await tester.pumpWidget(MultiProvider(

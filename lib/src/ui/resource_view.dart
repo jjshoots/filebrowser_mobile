@@ -68,7 +68,7 @@ class ResourceView extends StatelessWidget {
     final item = items[index];
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final label = Text(item.name,
+    final label = Text(item.displayName,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: grid ? theme.textTheme.titleSmall : theme.textTheme.titleMedium);
@@ -195,11 +195,13 @@ class FilePreview extends StatelessWidget {
       ));
     }
     if (item.isViewableMedia) {
+      final url = client.previewUri(item.path);
       return Stack(
         fit: StackFit.expand,
         children: [
           CachedNetworkImage(
-            imageUrl: client.previewUri(item.path).toString(),
+            imageUrl: url.toString(),
+            cacheKey: client.previewCacheKey(url),
             httpHeaders: client.authHeaders,
             fit: BoxFit.cover,
             placeholder: (_, __) =>

@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
@@ -38,7 +38,12 @@ ResponseBody _tree(RequestOptions o) {
         'isDir': true,
         'items': [
           {'path': '/docs/deep', 'name': 'deep', 'size': 0, 'isDir': true},
-          {'path': '/docs/note.txt', 'name': 'note.txt', 'size': 5, 'isDir': false},
+          {
+            'path': '/docs/note.txt',
+            'name': 'note.txt',
+            'size': 5,
+            'isDir': false
+          },
         ],
       });
     case '/docs/deep':
@@ -48,7 +53,12 @@ ResponseBody _tree(RequestOptions o) {
         'size': 0,
         'isDir': true,
         'items': [
-          {'path': '/docs/deep/leaf.txt', 'name': 'leaf.txt', 'size': 5, 'isDir': false},
+          {
+            'path': '/docs/deep/leaf.txt',
+            'name': 'leaf.txt',
+            'size': 5,
+            'isDir': false
+          },
         ],
       });
     default:
@@ -68,19 +78,15 @@ ResponseBody _tree(RequestOptions o) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() {
-    ReceiveSharingIntent.setMockValues(
-        initialMedia: const [], mediaStream: const Stream.empty());
-  });
-
-  Future<void> pumpBrowser(WidgetTester tester) async {
+  Future<void> pumpBrowser(WidgetTester tester, {MockAdapter? adapter}) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await PreferencesStore.create();
     final client = FileBrowserClient(
-        baseUrl: 'https://demo.example.com', adapter: MockAdapter(_tree))
+        baseUrl: 'https://demo.example.com',
+        adapter: adapter ?? MockAdapter(_tree))
       ..adoptToken('tok');
-    final auth = _FakeAuth(client,
-        FbUser(username: 'u', canCreate: true, canModify: true), prefs);
+    final auth = _FakeAuth(
+        client, FbUser(username: 'u', canCreate: true, canModify: true), prefs);
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<PreferencesStore>.value(value: prefs),
@@ -96,6 +102,60 @@ void main() {
   Future<void> systemBack(WidgetTester tester) async {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+  }
+
+  for (final grid in [false, true]) {
+    testWidgets('back restores the ${grid ? 'grid' : 'list'} after loading',
+        (tester) async {
+      final adapter = MockAdapter((request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        final path = request.uri.queryParameters['path']!;
+        if (path == '/') {
+          return MockAdapter.json({
+            'path': '/',
+            'folders': [
+              {'name': 'Camera', 'type': 'directory'},
+            ],
+          });
+        }
+        return MockAdapter.json({
+          'path': path,
+          'isDir': true,
+          if (path == '/Camera/' || path == '/Camera')
+            'folders': [
+              for (var i = 1; i <= 100; i++)
+                {'name': 'Folder $i', 'type': 'directory'},
+            ]
+          else
+            'files': [
+              {'name': 'Inside.txt', 'type': 'file'},
+            ],
+        });
+      });
+      await pumpBrowser(tester, adapter: adapter);
+      await tester.tap(find.text('Camera'));
+      await tester.pumpAndSettle();
+      if (grid) {
+        await tester.tap(find.byTooltip('Grid view'));
+        await tester.pumpAndSettle();
+      }
+      final folder = find.text('Folder 42');
+      await tester.scrollUntilVisible(folder, 300,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      final before = tester.getTopLeft(folder);
+      await tester.tap(folder);
+      await tester.pumpAndSettle();
+      expect(find.text('Inside.txt'), findsOneWidget);
+      if (grid) {
+        await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+        await tester.pumpAndSettle();
+      } else {
+        await systemBack(tester);
+      }
+      expect(find.text('Folder 1'), findsNothing);
+      expect(tester.getTopLeft(folder), before);
+    });
   }
 
   testWidgets('system back walks up one directory at a time, then leaves',

@@ -73,6 +73,14 @@ kotlin {
     }
 }
 
+dependencies {
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("Fix CVE-2026-102554 in the Android media dependencies.")
+        }
+    }
+}
+
 flutter {
     source = "../.."
 }

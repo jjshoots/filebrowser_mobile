@@ -10,7 +10,6 @@ import 'package:filebrowser_mobile/src/ui/video_player_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
@@ -21,10 +20,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-    ReceiveSharingIntent.setMockValues(
-      initialMedia: const [],
-      mediaStream: const Stream.empty(),
-    );
   });
 
   Future<void> openApp(WidgetTester tester,
@@ -76,6 +71,102 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('switch drives from a subfolder and return through the menu',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final prefs = await PreferencesStore.create();
+    final adapter = MockAdapter((request) {
+      final uri = request.uri;
+      if (uri.path.endsWith('/auth/login')) return MockAdapter.text('tok');
+      if (uri.path.endsWith('/settings/sources')) {
+        return MockAdapter.json({'personal': {}, 'team-shared': {}});
+      }
+      final path = uri.queryParameters['path'];
+      final drive = uri.queryParameters['source'];
+      if (drive == 'team-shared' && path == '/') {
+        return MockAdapter.json({
+          'path': '/',
+          'type': 'directory',
+          'folders': [
+            {'name': r'Team\Europe', 'type': 'directory'},
+            {'name': 'Projects', 'type': 'directory'},
+          ],
+          'files': [
+            {'name': '..'},
+            {'name': 'Team.txt'},
+          ],
+        });
+      }
+      return MockAdapter.json({
+        'path': path,
+        'isDir': true,
+        'items': [
+          if (drive == 'personal' && path == '/')
+            {'name': 'Notes', 'path': '/Notes', 'isDir': true}
+          else if (drive == 'personal' && path == '/Notes')
+            {'name': 'Draft.txt', 'path': '/Notes/Draft.txt'}
+          else if (drive == 'team-shared' && path == '/Projects/')
+            {'name': 'Plans.txt', 'path': '/Projects/Plans.txt'},
+        ],
+      });
+    });
+    final auth = AuthController(
+      prefs: prefs,
+      clientFactory: (url) => FileBrowserClient(baseUrl: url, adapter: adapter),
+    );
+    await tester.runAsync(() => auth.beginSetup(
+        baseUrl: 'https://demo.example.com',
+        username: 'Sam',
+        password: 'test'));
+    expect(auth.stage, AuthStage.needsSource);
+    await auth.selectSource('personal');
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider.value(value: prefs),
+        Provider(
+            create: (_) => TransferService(), dispose: (_, s) => s.dispose()),
+        ChangeNotifierProvider.value(value: auth),
+      ],
+      child: l10nWrap(const BrowserScreen()),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('My files'), findsNothing);
+    expect(find.text('personal'), findsOneWidget);
+    await tap('Notes');
+    expect(find.text('Draft.txt'), findsOneWidget);
+    await tap('personal');
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Draft.txt'), findsOneWidget);
+    await tap('personal');
+    await tap('team-shared');
+    expect(find.text('Team.txt'), findsOneWidget);
+    expect(find.text('Some items have invalid paths and can’t be shown.'),
+        findsOneWidget);
+    expect(find.text('Draft.txt'), findsNothing);
+    expect(find.text('team-shared'), findsOneWidget);
+    expect(find.text('My files'), findsNothing);
+    expect(find.text(r'Team\Europe'), findsNothing);
+    await tap('Projects');
+    expect(find.text('Plans.txt'), findsOneWidget);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tap('Switch drive');
+    await tap('personal');
+    expect(find.text('Notes'), findsOneWidget);
+    expect(find.text('Team.txt'), findsNothing);
+    expect(prefs.sourceName, isNull);
+  });
 
   testWidgets('refresh preserves the select-all toggle', (tester) async {
     await openApp(tester);
