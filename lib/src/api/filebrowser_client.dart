@@ -71,6 +71,7 @@ class FileBrowserClient {
 
   String? _token;
   String? _source;
+  Map<String, FbSource>? _sources;
   bool _renewPending = false;
   Future<void>? _renewing;
   bool _expireOnFailure = false;
@@ -100,6 +101,7 @@ class FileBrowserClient {
 
   /// Adopt a JWT obtained out-of-band (e.g. restored from secure storage).
   void adoptToken(String token) {
+    _sources = null;
     _token = token.trim();
     _renewPending = false;
   }
@@ -193,6 +195,7 @@ class FileBrowserClient {
         responseType: ResponseType.plain,
       ),
     );
+    _sources = null;
     _token = (resp.data as String).trim();
     _renewPending = false;
     return _decodeUser(_token!, username: username);
@@ -703,17 +706,16 @@ class FileBrowserClient {
         out[name] = FbSource.fromJson(name, value.cast<String, dynamic>());
       }
     });
+    _sources = out;
     return out;
   }
 
   /// Disk usage for the current source, derived from [listSources]. Null when no
   /// usage is available (source unindexed or unknown).
-  Future<FbUsage?> diskUsage() async {
-    final sources = await listSources();
-    final s = _source;
-    final src = (s != null ? sources[s] : null) ??
-        (sources.length == 1 ? sources.values.first : null);
-    return src?.usage;
+  Future<FbUsage?> diskUsage({bool refresh = true}) async {
+    final sources = (refresh ? null : _sources) ?? await listSources();
+    if (_source != null) return sources[_source]?.usage;
+    return sources.length == 1 ? sources.values.first.usage : null;
   }
 
   /// All shares visible to the user (`GET /api/share/list`).

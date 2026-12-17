@@ -878,11 +878,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String get healthTemperature => 'Temperature';
 
   @override
+  String get healthTemp => 'Temp';
+
+  @override
+  String get healthSystem => 'System';
+
+  @override
+  String get healthHottestDrive => 'Hottest drive';
+
+  @override
+  String get healthNormal => 'Normal';
+
+  @override
+  String get healthWarm => 'Warm';
+
+  @override
+  String get healthHot => 'Hot';
+
+  @override
   String get healthHours => 'Power-on hours';
 
   @override
   String healthHourCount(String hours) {
     return '$hours h';
+  }
+
+  @override
+  String healthDayCount(int days) {
+    final intl.NumberFormat daysNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String daysString = daysNumberFormat.format(days);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$daysString days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String healthDurationHours(int hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -934,7 +978,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String healthCores(String used, String total) {
-    return '$used of $total logical CPUs';
+    return '$used of $total\nlogical CPUs';
+  }
+
+  @override
+  String healthRamUsage(String used, String total) {
+    return '$used used\n$total total';
   }
 
   @override
@@ -943,9 +992,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String healthTestAt(String result, String hours) {
-    return '$result at $hours h';
+  String healthTestAt(String duration) {
+    return 'At $duration of runtime';
   }
+
+  @override
+  String healthTestAgo(String duration) {
+    return '$duration ago';
+  }
+
+  @override
+  String get healthTestRecent => 'Less than 1 hour ago';
 
   @override
   String healthRunTime(String days, String hours, String minutes) {
@@ -974,6 +1031,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String statusUsedOfTotal(String used, String total, String percent) {
     return '$used of $total used ($percent%)';
+  }
+
+  @override
+  String browserStorage(String used, String total, String free) {
+    return '$used/$total used · $free free';
   }
 
   @override

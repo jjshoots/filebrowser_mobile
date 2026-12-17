@@ -346,6 +346,23 @@ class _Readings extends StatelessWidget {
     final now = DateTime.now();
     final old = failed || report.stale(now);
     final updated = loc.healthUpdated(healthTime(context, report.sampledAt));
+    final (degrees, source, cpuSensor) = switch (report) {
+      _ when old => (null, '', false),
+      HealthReport(systemTemperature: final value?) => (
+          value,
+          loc.healthSystem,
+          false
+        ),
+      HealthReport(cpuTemperature: final value?) => (
+          value,
+          loc.healthCpu,
+          true
+        ),
+      _ => (report.hottestDriveTemperature(now), loc.healthHottestDrive, false),
+    };
+    final temperature = degrees == null
+        ? null
+        : temperatureStyle(context, degrees, cpu: cpuSensor);
     final cpu = report.cpuPercent;
     final cores = report.logicalCpus;
     final ram = report.ramFraction;
@@ -365,8 +382,18 @@ class _Readings extends StatelessWidget {
         fraction: ram,
         detail: ram == null
             ? loc.healthUnknown
-            : loc.healthMemory(
+            : loc.healthRamUsage(
                 formatBytes(report.ramUsed!), formatBytes(report.ramTotal!)),
+      ),
+      _Meter(
+        label: loc.healthTemp,
+        icon: Icons.thermostat_rounded,
+        fraction: degrees == null ? null : (degrees / 100).clamp(0.0, 1.0),
+        reading: degrees == null ? null : '$degrees °C',
+        color: temperature?.color,
+        detail: temperature == null
+            ? loc.healthUnknown
+            : '$source\n${temperature.status}',
       ),
     ];
     Widget section(String title) => Padding(
@@ -389,23 +416,11 @@ class _Readings extends StatelessWidget {
                   style: theme.textTheme.bodySmall?.copyWith(
                       color: old ? colors.error : colors.onSurfaceVariant)),
               const SizedBox(height: 18),
-              LayoutBuilder(builder: (context, size) {
-                if (size.maxWidth <
-                    260 * MediaQuery.textScalerOf(context).scale(1)) {
-                  return Column(children: [
-                    usage.first,
-                    const SizedBox(height: 18),
-                    usage.last
-                  ]);
-                }
-                return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: usage.first),
-                      const SizedBox(width: 20),
-                      Expanded(child: usage.last),
-                    ]);
-              }),
+              Row(
+                spacing: 12,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final meter in usage) Expanded(child: meter)],
+              ),
             ]),
           ),
         ),
@@ -460,8 +475,12 @@ class _Meter extends StatelessWidget {
       {required this.label,
       required this.icon,
       required this.fraction,
-      required this.detail});
+      required this.detail,
+      this.reading,
+      this.color});
   final String label, detail;
+  final String? reading;
+  final Color? color;
   final IconData icon;
   final double? fraction;
 
@@ -469,21 +488,41 @@ class _Meter extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final value = fraction;
+    final scaler = MediaQuery.textScalerOf(context);
+    Widget line(double height, Widget child) => SizedBox(
+          height: scaler.scale(height),
+          child: FittedBox(
+            alignment: AlignmentDirectional.centerStart,
+            fit: BoxFit.scaleDown,
+            child: child,
+          ),
+        );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Icon(icon, size: 18, color: theme.colorScheme.primary),
-        const SizedBox(width: 6),
-        Flexible(child: Text(label, style: theme.textTheme.titleSmall)),
-      ]),
+      line(
+          20,
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18, color: color ?? theme.colorScheme.primary),
+            const SizedBox(width: 4),
+            Text(label, style: theme.textTheme.titleSmall),
+          ])),
       const SizedBox(height: 4),
-      Text(value == null ? '—' : '${(100 * value).toStringAsFixed(1)}%',
-          style: theme.textTheme.headlineSmall
-              ?.copyWith(fontWeight: FontWeight.w700)),
+      line(
+          32,
+          Text(
+              reading ??
+                  (value == null
+                      ? '—'
+                      : '${(100 * value).toStringAsFixed(1)}%'),
+              style: theme.textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w700, color: color))),
       const SizedBox(height: 8),
       if (value != null)
-        LinearProgressIndicator(
-            value: value,
-            backgroundColor: theme.colorScheme.surfaceContainerLowest),
+        ExcludeSemantics(
+          child: LinearProgressIndicator(
+              value: value,
+              color: color,
+              backgroundColor: theme.colorScheme.surfaceContainerLowest),
+        ),
       const SizedBox(height: 6),
       Text(detail, style: theme.textTheme.bodySmall),
     ]);

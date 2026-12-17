@@ -1578,6 +1578,42 @@ abstract class AppLocalizations {
   /// **'Temperature'**
   String get healthTemperature;
 
+  /// No description provided for @healthTemp.
+  ///
+  /// In en, this message translates to:
+  /// **'Temp'**
+  String get healthTemp;
+
+  /// No description provided for @healthSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get healthSystem;
+
+  /// No description provided for @healthHottestDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'Hottest drive'**
+  String get healthHottestDrive;
+
+  /// No description provided for @healthNormal.
+  ///
+  /// In en, this message translates to:
+  /// **'Normal'**
+  String get healthNormal;
+
+  /// No description provided for @healthWarm.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm'**
+  String get healthWarm;
+
+  /// No description provided for @healthHot.
+  ///
+  /// In en, this message translates to:
+  /// **'Hot'**
+  String get healthHot;
+
   /// No description provided for @healthHours.
   ///
   /// In en, this message translates to:
@@ -1589,6 +1625,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{hours} h'**
   String healthHourCount(String hours);
+
+  /// No description provided for @healthDayCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{1 day} other{{days} days}}'**
+  String healthDayCount(int days);
+
+  /// No description provided for @healthDurationHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours, plural, =1{1 hour} other{{hours} hours}}'**
+  String healthDurationHours(int hours);
 
   /// No description provided for @healthDiagnostics.
   ///
@@ -1683,8 +1731,14 @@ abstract class AppLocalizations {
   /// No description provided for @healthCores.
   ///
   /// In en, this message translates to:
-  /// **'{used} of {total} logical CPUs'**
+  /// **'{used} of {total}\nlogical CPUs'**
   String healthCores(String used, String total);
+
+  /// No description provided for @healthRamUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} used\n{total} total'**
+  String healthRamUsage(String used, String total);
 
   /// No description provided for @healthMemory.
   ///
@@ -1695,8 +1749,20 @@ abstract class AppLocalizations {
   /// No description provided for @healthTestAt.
   ///
   /// In en, this message translates to:
-  /// **'{result} at {hours} h'**
-  String healthTestAt(String result, String hours);
+  /// **'At {duration} of runtime'**
+  String healthTestAt(String duration);
+
+  /// No description provided for @healthTestAgo.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} ago'**
+  String healthTestAgo(String duration);
+
+  /// No description provided for @healthTestRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Less than 1 hour ago'**
+  String get healthTestRecent;
 
   /// No description provided for @healthRunTime.
   ///
@@ -1745,6 +1811,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{used} of {total} used ({percent}%)'**
   String statusUsedOfTotal(String used, String total, String percent);
+
+  /// Space on the selected drive. Matching sizes share a unit.
+  ///
+  /// In en, this message translates to:
+  /// **'{used}/{total} used · {free} free'**
+  String browserStorage(String used, String total, String free);
 
   /// Free space line; free is a humanized size
   ///

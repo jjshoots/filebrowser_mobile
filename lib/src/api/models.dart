@@ -361,8 +361,17 @@ class FbUsage {
   /// source that hasn't been indexed yet, or one without disk stats), so the
   /// UI can degrade rather than render an empty `0 / 0` gauge.
   static FbUsage? fromJsonOrNull(Map<String, dynamic> json) {
-    final total = (json['total'] as num?)?.toInt() ?? 0;
-    if (total <= 0) return null;
+    final total = json['total'];
+    final used = json['used'];
+    final occupied = json['usedAlt'] ?? used;
+    if (total is! int ||
+        total <= 0 ||
+        (used != null && used is! int) ||
+        occupied is! int ||
+        occupied < 0 ||
+        occupied > total) {
+      return null;
+    }
     return FbUsage.fromJson(json);
   }
 }

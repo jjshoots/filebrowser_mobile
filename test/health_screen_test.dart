@@ -130,6 +130,257 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('CPU, RAM, and temperature share one row with aligned meters',
+      (tester) async {
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'host': {
+            'cpuTemperatureC': 46,
+            'cpuPercent': 5.3,
+            'logicalCpus': 4,
+            'ramUsedBytes': 497,
+            'ramTotalBytes': 1000,
+          },
+        });
+    await open(tester, width: 411);
+    final bars = find.byType(LinearProgressIndicator);
+    expect(bars, findsNWidgets(3));
+    final cpu = tester.getRect(bars.at(0));
+    final ram = tester.getRect(bars.at(1));
+    final temp = tester.getRect(bars.at(2));
+    expect(cpu.right, lessThan(ram.left));
+    expect(ram.right, lessThan(temp.left));
+    expect(cpu.top, ram.top);
+    expect(ram.top, temp.top);
+    expect(temp.width, closeTo(cpu.width, 1));
+    final degrees = tester.widget<Text>(find.text('46 °C')).style!;
+    final usage = tester.widget<Text>(find.text('5.3%')).style!;
+    expect(degrees.fontSize, usage.fontSize);
+    expect(degrees.fontWeight, usage.fontWeight);
+    final gauge = tester.widget<LinearProgressIndicator>(bars.at(2));
+    expect(gauge.value, 0.46);
+    expect(find.semantics.byLabel(RegExp('46 °C')), findsOne);
+    expect(find.semantics.byValue('46'), findsNothing);
+    expect(find.text('CPU\nNormal'), findsOneWidget);
+    expect(find.textContaining('0–100 °C'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('temperature colors change at each sensor threshold',
+      (tester) async {
+    var host = <String, int>{};
+    var drive = 44;
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'host': host,
+          'drives': [
+            {
+              'id': 'Backup',
+              'kind': 'HDD',
+              'sampledAt': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+              'temperatureC': drive,
+            }
+          ],
+        });
+    await open(tester);
+    final colors =
+        Theme.of(tester.element(find.byType(HealthScreen))).colorScheme;
+    for (final (source, field, warm, hot) in [
+      ('CPU', 'cpuTemperatureC', 70, 85),
+      ('System', 'systemTemperatureC', 45, 55),
+      ('Hottest drive', null, 45, 55),
+    ]) {
+      for (final (value, label, color) in [
+        (warm - 1, 'Normal', colors.primary),
+        (warm, 'Warm', const Color(0xff806000)),
+        (hot - 1, 'Warm', const Color(0xff806000)),
+        (hot, 'Hot', colors.error),
+      ]) {
+        host = {if (field != null) field: value};
+        if (field == null) drive = value;
+        await tester.pump(const Duration(seconds: 31));
+        await tester.pumpAndSettle();
+        expect(find.text('$source\n$label'), findsOneWidget);
+        final bar = tester.widget<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator));
+        expect(bar.color, color);
+        expect(tester.widget<Text>(find.text('$value °C')).style!.color, color);
+      }
+    }
+    await tester.tap(find.text('Backup'));
+    await tester.pumpAndSettle();
+    final reading = find.descendant(
+        of: find.byType(ExpansionTile), matching: find.text('55 °C'));
+    expect(tester.widget<Text>(reading).style!.color, colors.error);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('drive temperature shows status after the reading',
+      (tester) async {
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'drives': [
+            {
+              'id': 'SSD 1',
+              'kind': 'SSD',
+              'temperatureC': 49,
+              'powerOnHours': 48010,
+              'selfTest': 'Background short · Completed',
+              'selfTestHours': 47911,
+              'sampledAt': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+            },
+          ],
+        });
+    await open(tester, width: 411);
+    await tester.tap(find.text('SSD 1'));
+    await tester.pumpAndSettle();
+    final reading = find.descendant(
+        of: find.byType(ExpansionTile), matching: find.text('49 °C'));
+    final degrees = tester.getRect(reading);
+    expect(
+        tester.getRect(find.text('Temperature')).bottom, lessThan(degrees.top));
+    expect(tester.getRect(find.text('Warm')).top,
+        greaterThanOrEqualTo(degrees.bottom));
+    expect(find.text('Power-on hours'), findsOneWidget);
+    expect(degrees.top, tester.getRect(find.text('48,010 h')).top);
+    expect(find.text('2,000 days 10 hours'), findsOneWidget);
+    expect(find.textContaining('47,911'), findsNothing);
+    expect(find.text('Background short · Completed\n4 days 3 hours ago'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('self-test age uses fresh drive runtime and valid counters',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final drive = <String, Object?>{
+      'id': 'Backup',
+      'selfTest': 'Completed',
+      'sampledAt': now,
+      'powerOnHours': 0,
+      'selfTestHours': 0,
+    };
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'drives': [drive]
+        });
+    await open(tester);
+    await tester.tap(find.text('Backup'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 hours'), findsOneWidget);
+    expect(find.text('Completed\nLess than 1 hour ago'), findsOneWidget);
+    for (final (hours, at, age) in [
+      (1, 0, '1 hour ago'),
+      (24, 0, '1 day ago'),
+      (25, 0, '1 day 1 hour ago'),
+      (25, 26, null),
+      (25, null, null),
+      (null, 47911, 'At 1,996 days 7 hours of runtime'),
+    ]) {
+      drive['powerOnHours'] = hours;
+      drive['selfTestHours'] = at;
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text(age == null ? 'Completed' : 'Completed\n$age'),
+          findsOneWidget);
+    }
+    drive['powerOnHours'] = 48010;
+    drive['sampledAt'] = now - 1200;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.text('Completed\nAt 1,996 days 7 hours of runtime'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('temperature scale limits only the bar', (tester) async {
+    var degrees = 105;
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'host': {'systemTemperatureC': degrees},
+          'drives': [],
+        });
+    await open(tester);
+    final bar = find.byType(LinearProgressIndicator);
+    expect(find.text('105 °C'), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, 1);
+    degrees = -4;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.text('-4 °C'), findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(bar).value, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('host summary prefers the system sensor, then CPU, then drives',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final host = <String, Object>{
+      'systemTemperatureC': 29,
+      'cpuTemperatureC': 48,
+    };
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'host': host,
+          'drives': [
+            {'id': 'a', 'temperatureC': 27, 'sampledAt': now},
+            {'id': 'b', 'temperatureC': 42, 'sampledAt': now - 240},
+            {'id': 'c', 'temperatureC': 75, 'sampledAt': now - 1200},
+            {'id': 'd', 'temperatureC': 31, 'sampledAt': now},
+          ],
+        });
+    await open(tester);
+    expect(find.text('System\nNormal'), findsOneWidget);
+    expect(find.text('29 °C'), findsOneWidget);
+    host['systemTemperatureC'] = 999;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.text('CPU\nNormal'), findsOneWidget);
+    expect(find.text('48 °C'), findsOneWidget);
+    host.clear();
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hottest drive'), findsOneWidget);
+    final summary =
+        find.ancestor(of: find.text('Temp'), matching: find.byType(Card));
+    final reading = find.descendant(of: summary, matching: find.text('42 °C'));
+    expect(reading, findsOneWidget);
+    reply = () => MockAdapter.text('Offline', status: 503);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hottest drive'), findsNothing);
+    expect(reading, findsNothing);
+    expect(find.bySemanticsLabel(RegExp('42 °C, Normal')), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('stale samples never supply a summary temperature',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'sampledAt': now - 200,
+          'host': {'systemTemperatureC': 32},
+        });
+    await open(tester);
+    expect(find.text('32 °C'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    reply = () => MockAdapter.json({
+          ..._snapshot(),
+          'drives': [
+            {'id': 'a', 'temperatureC': 28, 'sampledAt': now - 960},
+            {'id': 'b', 'temperatureC': 36, 'sampledAt': now + 500},
+            {'id': 'c', 'temperatureC': '37', 'sampledAt': now},
+          ],
+        });
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNWidgets(2));
+    expect(find.textContaining('Hottest drive'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('pool details survive refresh and suppress stale successes',
       (tester) async {
     reply = () => MockAdapter.json({
@@ -242,9 +493,9 @@ void main() {
       (tester) async {
     await open(tester);
     expect(find.text('15.0%'), findsOneWidget);
-    expect(find.text('1.2 of 8 logical CPUs'), findsOneWidget);
+    expect(find.text('1.2 of 8\nlogical CPUs'), findsOneWidget);
     expect(find.text('37.5%'), findsOneWidget);
-    expect(find.text('3.0 GB of 8.0 GB'), findsOneWidget);
+    expect(find.text('3.0 GB used\n8.0 GB total'), findsOneWidget);
     expect(find.text('Check drive'), findsOneWidget);
     expect(find.text('Out of date'), findsOneWidget);
     expect(find.text('SMART passed'), findsNWidgets(2));
@@ -255,7 +506,8 @@ void main() {
     expect(find.text('Pending sectors'), findsOneWidget);
     expect(find.text('31 °C'), findsOneWidget);
     expect(find.text('3,400 h'), findsOneWidget);
-    expect(find.text('Short · Completed at 3,200 h'), findsOneWidget);
+    expect(find.text('141 days 16 hours'), findsOneWidget);
+    expect(find.text('Short · Completed\n8 days 8 hours ago'), findsOneWidget);
     expect(find.text('SMART passed'), findsNWidgets(2));
     await tester.ensureVisible(find.textContaining('Disk 4'));
     await tester.pumpAndSettle();
@@ -335,6 +587,8 @@ void main() {
         });
     await open(tester, width: 320, scale: 1.7);
     final title = find.textContaining('Disk 1');
+    expect(find.textContaining('Hottest drive'), findsOneWidget);
+    expect(find.text('0 °C'), findsOneWidget);
     await tester.ensureVisible(title);
     await tester.pumpAndSettle();
     await tester.tap(title);
@@ -342,8 +596,13 @@ void main() {
     expect(find.text('Last self-test'), findsOneWidget);
     expect(find.text(result), findsOneWidget);
     expect(find.text(model), findsOneWidget);
-    expect(find.text('0 °C'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(ExpansionTile), matching: find.text('0 °C')),
+        findsOneWidget);
     expect(find.text('123,456 h'), findsOneWidget);
+    expect(find.text('5,144 days'), findsOneWidget);
+    expect(find.text('0 hours'), findsNothing);
     expect(find.text('Unavailable'), findsWidgets);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

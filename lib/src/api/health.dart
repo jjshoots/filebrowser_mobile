@@ -97,6 +97,9 @@ String? _label(Object? value) {
 
 int? _count(Object? value) => value is int && value >= 0 ? value : null;
 
+int? _temperature(Object? value) =>
+    value is int && value >= -50 && value <= 150 ? value : null;
+
 DateTime? _date(Object? seconds) =>
     seconds is int && seconds > 0 && seconds <= 253402300799
         ? DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true)
@@ -114,6 +117,8 @@ class HealthReport {
         os = _label(host['os']),
         hardware = _label(host['hardware']),
         cpuModel = _label(host['cpuModel']),
+        systemTemperature = _temperature(host['systemTemperatureC']),
+        cpuTemperature = _temperature(host['cpuTemperatureC']),
         uptimeSeconds = _count(host['uptimeSeconds']),
         logicalCpus = _count(host['logicalCpus']),
         ramUsed = _count(host['ramUsedBytes']),
@@ -147,6 +152,7 @@ class HealthReport {
 
   final DateTime? sampledAt;
   final String? name, os, hardware, cpuModel;
+  final int? systemTemperature, cpuTemperature;
   final int? uptimeSeconds, logicalCpus, ramUsed, ramTotal;
   late final double? cpuPercent;
   final List<HealthDrive> drives;
@@ -162,6 +168,16 @@ class HealthReport {
   }
 
   bool stale(DateTime now) => _stale(sampledAt, now, 2);
+
+  int? hottestDriveTemperature(DateTime now) {
+    int? hottest;
+    for (final drive in drives) {
+      final temp = drive.temperature;
+      if (temp == null || drive.state(now) == DriveState.stale) continue;
+      if (hottest == null || temp > hottest) hottest = temp;
+    }
+    return hottest;
+  }
 }
 
 class ZfsCounters {
@@ -303,6 +319,7 @@ class HealthDrive {
         kind = _label(data['kind']),
         role = _label(data['role']),
         sampledAt = _date(data['sampledAt']),
+        temperature = _temperature(data['temperatureC']),
         capacity = _count(data['capacityBytes']),
         powerOnHours = _count(data['powerOnHours']),
         errors = _count(data['errors']),
@@ -316,8 +333,6 @@ class HealthDrive {
         selfTestFailed = data['selfTestFailed'] == true {
     final passed = data['smartPassed'];
     smartPassed = passed is bool ? passed : null;
-    final temp = data['temperatureC'];
-    temperature = temp is int && temp >= -50 && temp <= 150 ? temp : null;
     final wear = _count(data['wearPercent']);
     wearPercent = wear != null && wear <= 255 ? wear : null;
   }
@@ -325,7 +340,8 @@ class HealthDrive {
   final String id;
   final String? model, role, kind, selfTest;
   final DateTime? sampledAt;
-  final int? capacity,
+  final int? temperature,
+      capacity,
       powerOnHours,
       errors,
       reallocated,
@@ -336,7 +352,7 @@ class HealthDrive {
       selfTestHours;
   final bool selfTestFailed;
   late final bool? smartPassed;
-  late final int? temperature, wearPercent;
+  late final int? wearPercent;
 
   DriveState state(DateTime now) {
     if (_stale(sampledAt, now, 15)) return DriveState.stale;

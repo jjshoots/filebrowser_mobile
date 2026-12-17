@@ -231,18 +231,23 @@ class TransferService {
 
   final _activeCount = ValueNotifier<int>(0);
   final _revision = ValueNotifier<int>(0);
+  final _uploadCompletions = ValueNotifier<int>(0);
 
   /// Listen for changes without building a snapshot for each event.
   Listenable get changes => _revision;
+  Listenable get uploadCompletions => _uploadCompletions;
 
   /// The browser badge needs a count only when activity changes.
   ValueListenable<int> get activeCount => _activeCount;
 
   void _put(TransferRecord record) {
-    final wasActive = _records[record.id]?.isActive ?? false;
+    final previous = _records[record.id];
     _records[record.id] = record;
-    if (wasActive != record.isActive) {
+    if ((previous?.isActive ?? false) != record.isActive) {
       _activeCount.value += record.isActive ? 1 : -1;
+    }
+    if (record.isUpload && record.isComplete && previous?.isComplete != true) {
+      _uploadCompletions.value++;
     }
     _emit();
   }
@@ -668,6 +673,7 @@ class TransferService {
     _pruneChunked((_) => true);
     _recordsController.close();
     _activeCount.dispose();
+    _uploadCompletions.dispose();
     _revision.dispose();
   }
 }

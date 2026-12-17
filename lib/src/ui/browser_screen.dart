@@ -71,6 +71,9 @@ class _DriveBrowser extends StatefulWidget {
 class _BrowserScreenState extends State<_DriveBrowser> {
   String _path = '/';
   late Future<FbResource> _listing;
+  late Future<FbUsage?> _usage;
+  late final _uploads = _transfers.uploadCompletions;
+  Timer? _usageRefresh;
   late SortKey _sortKey;
   late bool _sortAsc;
 
@@ -169,7 +172,26 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     _sortKey = sort.key;
     _sortAsc = sort.ascending;
     _listing = _client.listDirectory(_path);
+    _usage = _loadUsage(refresh: false);
+    _uploads.addListener(_onUploadComplete);
     _initShareIntake();
+  }
+
+  Future<FbUsage?> _loadUsage({bool refresh = true}) async {
+    try {
+      return await _client.diskUsage(refresh: refresh);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _onUploadComplete() {
+    _usageRefresh?.cancel();
+    _usageRefresh = Timer(const Duration(seconds: 1), () {
+      setState(() {
+        _usage = _loadUsage();
+      });
+    });
   }
 
   void _initShareIntake() {
@@ -183,6 +205,8 @@ class _BrowserScreenState extends State<_DriveBrowser> {
   @override
   void dispose() {
     _incoming.setMethodCallHandler(null);
+    _uploads.removeListener(_onUploadComplete);
+    _usageRefresh?.cancel();
     _selection.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -194,6 +218,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     // cleanup can prune the set itself.
     if (path != _path) _selection.exit();
     setState(() {
+      if (path == _path) _usage = _loadUsage();
       _path = path;
       _sortedListing = null;
       _visibleItems = const [];
@@ -1132,7 +1157,16 @@ class _BrowserScreenState extends State<_DriveBrowser> {
                 selector: (_, s) => s.count.clamp(0, 2),
                 builder: (context, _, __) => _selectionActionBar(context, user),
               )
-            : _navigationBar(),
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                if (_tab == 0)
+                  FutureBuilder<FbUsage?>(
+                    future: _usage,
+                    builder: (context, snapshot) => snapshot.data == null
+                        ? const SizedBox.shrink()
+                        : _storageSummary(snapshot.data!),
+                  ),
+                _navigationBar(),
+              ]),
         floatingActionButton: _tab == 0 && !selecting && showCreate
             ? FloatingActionButton(
                 onPressed: _showCreateMenu,
@@ -1439,6 +1473,44 @@ class _BrowserScreenState extends State<_DriveBrowser> {
         },
         tooltip: label,
         icon: Icon(icon),
+      ),
+    );
+  }
+
+  Widget _storageSummary(FbUsage usage) {
+    final theme = Theme.of(context);
+    final total = usage.totalHuman;
+    final used = usage.usedHuman;
+    final unit = total.substring(total.lastIndexOf(' '));
+    final compact = used.endsWith(unit)
+        ? used.substring(0, used.length - unit.length)
+        : used;
+    return SafeArea(
+      top: false,
+      bottom: false,
+      minimum: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      child: Center(
+        child: Semantics(
+          excludeSemantics: true,
+          label: _loc.statusUsedOfTotal(
+              used, total, (usage.usedFraction * 100).toStringAsFixed(1)),
+          value: _loc.statusFree(usage.freeHuman),
+          child: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_loc.browserStorage(compact, total, usage.freeHuman),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(
+                    value: usage.usedFraction, minHeight: 4),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

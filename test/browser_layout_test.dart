@@ -3,6 +3,7 @@ import 'package:filebrowser_mobile/src/api/models.dart';
 import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
+import 'package:filebrowser_mobile/src/transfers/upload_source.dart';
 import 'package:filebrowser_mobile/src/ui/browser_screen.dart';
 import 'package:filebrowser_mobile/src/ui/login_screen.dart';
 import 'package:filebrowser_mobile/src/ui/resource_view.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/fake_local_tree.dart';
 import 'support/fakes.dart';
 import 'support/l10n.dart';
 import 'support/mock_adapter.dart';
@@ -23,9 +25,18 @@ void main() {
   });
 
   Future<void> openApp(WidgetTester tester,
-      {FbUser? account, Widget home = const BrowserScreen()}) async {
+      {FbUser? account,
+      Widget home = const BrowserScreen(),
+      TransferService? transfers,
+      Map<String, int>? Function()? usage}) async {
     final prefs = await PreferencesStore.create();
     final adapter = MockAdapter((request) {
+      if (request.uri.path.endsWith('/settings/sources')) {
+        final stats = usage?.call();
+        return stats == null
+            ? MockAdapter.text('unavailable', status: 503)
+            : MockAdapter.json({'files': stats});
+      }
       if (request.uri.path.endsWith('/tools/search')) {
         return MockAdapter.text('Invalid search scope', status: 400);
       }
@@ -59,7 +70,8 @@ void main() {
       providers: [
         Provider.value(value: prefs),
         Provider(
-            create: (_) => TransferService(), dispose: (_, s) => s.dispose()),
+            create: (_) => transfers ?? TransferService(),
+            dispose: (_, s) => s.dispose()),
         ChangeNotifierProvider<AuthController>(
             create: (_) => switch (home) {
                   LoginScreen() => _SetupAuth(prefs, AuthStage.needsSetup),
@@ -72,6 +84,101 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Files shows disk space in both views and refreshes in place',
+      (tester) async {
+    tester.view.physicalSize = const Size(540, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var requests = 0;
+    Map<String, int>? stats = {
+      'total': 8 << 40,
+      'used': 1 << 30,
+      'usedAlt': 2150 << 30,
+    };
+    await openApp(tester, usage: () {
+      requests++;
+      return stats;
+    });
+    final label = find.text('2.1/8.0 TB used · 5.9 TB free');
+    expect(label, findsOneWidget);
+    final center = tester.getCenter(find.byType(NavigationBar)).dx;
+    final bar = find.byType(LinearProgressIndicator);
+    expect(tester.getCenter(label).dx, closeTo(center, 1));
+    expect(tester.getCenter(bar).dx, closeTo(center, 1));
+    expect(tester.getRect(label).bottom,
+        lessThan(tester.getRect(find.byType(NavigationBar)).top));
+    expect(tester.getRect(label).top,
+        greaterThan(tester.getRect(find.byType(FloatingActionButton)).bottom));
+    expect(tester.widget<LinearProgressIndicator>(bar).value, 2150 / 8192);
+    await tester.tap(find.byTooltip('Grid view'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Books'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(label).dx, closeTo(center, 1));
+    expect(tester.getCenter(bar).dx, closeTo(center, 1));
+    expect(requests, 1);
+    Future<void> refresh() async {
+      final refresh = tester
+          .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
+          .show();
+      await tester.pumpAndSettle();
+      await refresh;
+    }
+
+    stats = {'total': 8 << 40, 'used': 800 << 30};
+    await refresh();
+    expect(find.text('800.0 GB/8.0 TB used · 7.2 TB free'), findsOneWidget);
+    stats = null;
+    await refresh();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.textContaining('free'), findsNothing);
+    expect(find.text('Rain.txt'), findsOneWidget);
+    stats = {'total': 0, 'used': 0};
+    await refresh();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('upload bursts refresh capacity while another upload waits',
+      (tester) async {
+    final uri = Uri.parse('content://tree/doc/clip');
+    final tree = FakeLocalTree(files: {
+      uri: [1]
+    })
+      ..holdReads = true;
+    final transfers = TransferService(localTree: tree);
+    var requests = 0;
+    await openApp(tester, transfers: transfers, usage: () {
+      requests++;
+      return {'total': 8 << 30, 'used': requests << 30};
+    });
+    final client = FileBrowserClient(
+        baseUrl: 'https://demo.example.com',
+        adapter: MockAdapter((_) => MockAdapter.text('')));
+    for (var i = 0; i < 3; i++) {
+      await transfers.upload(
+          client: client,
+          remotePath: '/$i',
+          source: UriUploadSource(uri: uri, name: '$i', size: null),
+          token: 't');
+    }
+    await tester.pump();
+    tree.heldReads[1].complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    tree.heldReads[2].complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(transfers.activeCount.value, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('6.0 GB free'), findsOneWidget);
+    expect(requests, 2);
+    tree.heldReads.first.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, 2);
+  });
+
   testWidgets('switch drives from a subfolder and return through the menu',
       (tester) async {
     tester.view.physicalSize = const Size(360, 720);
@@ -82,7 +189,10 @@ void main() {
       final uri = request.uri;
       if (uri.path.endsWith('/auth/login')) return MockAdapter.text('tok');
       if (uri.path.endsWith('/settings/sources')) {
-        return MockAdapter.json({'personal': {}, 'team-shared': {}});
+        return MockAdapter.json({
+          'personal': {'used': 1 << 30, 'total': 4 << 30},
+          'team-shared': {'used': 8 << 40, 'total': 8 << 40},
+        });
       }
       final path = uri.queryParameters['path'];
       final drive = uri.queryParameters['source'];
@@ -140,6 +250,11 @@ void main() {
 
     expect(find.text('My files'), findsNothing);
     expect(find.text('personal'), findsOneWidget);
+    expect(find.text('1.0/4.0 GB used · 3.0 GB free'), findsOneWidget);
+    expect(
+        adapter.requests
+            .where((request) => request.uri.path.endsWith('/settings/sources')),
+        hasLength(1));
     await tap('Notes');
     expect(find.text('Draft.txt'), findsOneWidget);
     await tap('personal');
@@ -155,6 +270,8 @@ void main() {
         findsOneWidget);
     expect(find.text('Draft.txt'), findsNothing);
     expect(find.text('team-shared'), findsOneWidget);
+    expect(find.text('8.0/8.0 TB used · 0 B free'), findsOneWidget);
+    expect(find.textContaining('3.0 GB free'), findsNothing);
     expect(find.text('My files'), findsNothing);
     expect(find.text(r'Team\Europe'), findsNothing);
     await tap('Projects');
@@ -354,7 +471,8 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 1.7;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await openApp(tester);
+    await openApp(tester, usage: () => {'total': 8 << 40, 'used': 2 << 40});
+    expect(find.textContaining('6.0 TB free'), findsOneWidget);
     await tester.tap(find.text('Search files'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
@@ -363,6 +481,7 @@ void main() {
     await tester.longPress(find.text('Books'));
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
+    expect(find.textContaining('6.0 TB free'), findsNothing);
     expect(find.byTooltip('Download'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

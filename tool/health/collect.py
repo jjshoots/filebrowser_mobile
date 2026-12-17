@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+SYS_CLASS = Path("/sys/class")
+
 
 def read_json(*args):
     try:
@@ -249,6 +251,44 @@ def cpu_percent(before, after):
     return round(100 * (total - idle) / total, 2) if total > 0 and 0 <= idle <= total else None
 
 
+def sensor_text(path):
+    try:
+        return path.read_text().strip().lower()
+    except (OSError, UnicodeError):
+        return ""
+
+
+def host_temperatures():
+    readings = {}
+
+    def record(label, path):
+        # A generic "Board" label can refer to a graphics card.
+        if re.fullmatch(r"(system|motherboard|mb|chassis)([ _-]?(temp(erature)?|thermal|\d+))?"
+                        r"|systin|board[-_]thermal", label):
+            field = "systemTemperatureC"
+        elif re.fullmatch(r"cpu([ _-]?(temp|thermal|package))?|package id \d+|x86_pkg_temp|tdie", label):
+            field = "cpuTemperatureC"
+        else:
+            return
+        try:
+            value = int(sensor_text(path))
+        except ValueError:
+            return
+        if -50000 <= value <= 150000:
+            degrees = round(value / 1000)
+            readings[field] = max(readings.get(field, degrees), degrees)
+
+    for label in SYS_CLASS.glob("hwmon/hwmon*/temp*_label"):
+        prefix = label.name.removesuffix("label")
+        if (sensor_text(label.with_name(prefix + "fault")) == "1"
+                or sensor_text(label.with_name(prefix + "enable")) == "0"):
+            continue
+        record(sensor_text(label), label.with_name(prefix + "input"))
+    for zone in SYS_CLASS.glob("thermal/thermal_zone*"):
+        record(sensor_text(zone / "type"), zone / "temp")
+    return readings
+
+
 def host():
     before = cpu_sample()
     time.sleep(1)
@@ -270,6 +310,7 @@ def host():
         "name": platform.node(), "os": system, "cpuModel": model, "hardware": hardware,
         "uptimeSeconds": int(float(Path("/proc/uptime").read_text().split()[0])),
         "cpuPercent": cpu, "logicalCpus": os.cpu_count(),
+        **host_temperatures(),
         "ramUsedBytes": mem["MemTotal"] - mem["MemAvailable"] if "MemAvailable" in mem else None,
         "ramTotalBytes": mem["MemTotal"],
     }

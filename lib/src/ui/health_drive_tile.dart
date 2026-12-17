@@ -61,29 +61,48 @@ class _HealthDriveTileState extends State<HealthDriveTile> {
     final summary = [
       drive.kind,
       if (drive.capacity != null) formatBytes(drive.capacity!),
-      if (!_expanded && drive.temperature != null) '${drive.temperature} °C',
     ].nonNulls.join(' · ');
+    final degrees = drive.temperature;
+    final temperature = degrees == null || widget.state == DriveState.stale
+        ? null
+        : temperatureStyle(context, degrees);
     return HealthExpansionCard(
       onExpansionChanged: (value) => setState(() => _expanded = value),
       icon: drive.kind == 'SSD' ? Icons.memory_rounded : Icons.storage_rounded,
       title: [drive.id, drive.role].nonNulls.join(' · '),
       summary: summary,
+      summarySuffix: !_expanded && degrees != null
+          ? TextSpan(
+              text: '$degrees °C',
+              semanticsLabel: temperature == null
+                  ? null
+                  : '$degrees °C, ${temperature.status}',
+              style: TextStyle(color: temperature?.color),
+            )
+          : null,
       status: status,
       statusIcon: icon,
       statusColor: color,
       details: _DriveDetails(
-          drive: drive, state: widget.state, updated: widget.updated),
+          drive: drive,
+          state: widget.state,
+          updated: widget.updated,
+          temperature: temperature),
     );
   }
 }
 
 class _DriveDetails extends StatelessWidget {
   const _DriveDetails(
-      {required this.drive, required this.state, required this.updated});
+      {required this.drive,
+      required this.state,
+      required this.updated,
+      required this.temperature});
 
   final HealthDrive drive;
   final DriveState state;
   final String updated;
+  final ({Color color, String status})? temperature;
 
   @override
   Widget build(BuildContext context) {
@@ -92,7 +111,28 @@ class _DriveDetails extends StatelessWidget {
     final colors = theme.colorScheme;
     final number =
         NumberFormat.decimalPattern(Localizations.localeOf(context).toString());
-    final test = drive.selfTest;
+    final hours = drive.powerOnHours;
+    String duration(int total) => [
+          if (total >= 24) loc.healthDayCount(total ~/ 24),
+          if (total == 0 || total % 24 != 0)
+            loc.healthDurationHours(total % 24),
+        ].join(' ');
+
+    String? selfTest() {
+      final result = drive.selfTest;
+      final at = drive.selfTestHours;
+      if (result == null || at == null || (hours != null && at > hours)) {
+        return result;
+      }
+      // SMART records the drive's power-on counter at the time of the test.
+      final when = hours == null || state == DriveState.stale
+          ? loc.healthTestAt(duration(at))
+          : hours == at
+              ? loc.healthTestRecent
+              : loc.healthTestAgo(duration(hours - at));
+      return '$result\n$when';
+    }
+
     final wear = drive.wearPercent;
     final counters = [
       (loc.healthErrors, drive.errors),
@@ -114,13 +154,15 @@ class _DriveDetails extends StatelessWidget {
       _Reading(
           icon: Icons.thermostat_rounded,
           label: loc.healthTemperature,
+          status: temperature?.status,
+          color: temperature?.color,
           value: drive.temperature == null ? null : '${drive.temperature} °C'),
       _Reading(
           icon: Icons.schedule_rounded,
           label: loc.healthHours,
-          value: drive.powerOnHours == null
-              ? null
-              : loc.healthHourCount(number.format(drive.powerOnHours))),
+          value:
+              hours == null ? null : loc.healthHourCount(number.format(hours)),
+          status: hours == null ? null : duration(hours)),
     ];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -168,12 +210,7 @@ class _DriveDetails extends StatelessWidget {
       if (state == DriveState.warning || state == DriveState.stale)
         _InfoLine(Icons.monitor_heart_outlined, loc.healthSmart,
             state == DriveState.stale ? '$smart · ${loc.healthStale}' : smart),
-      _InfoLine(
-          Icons.fact_check_outlined,
-          loc.healthSelfTest,
-          test != null && drive.selfTestHours != null
-              ? loc.healthTestAt(test, number.format(drive.selfTestHours))
-              : test,
+      _InfoLine(Icons.fact_check_outlined, loc.healthSelfTest, selfTest(),
           alert: drive.selfTestFailed),
       HealthGroup(title: loc.healthDiagnostics, children: [
         for (final (label, value) in counters)
@@ -192,15 +229,22 @@ class _DriveDetails extends StatelessWidget {
 
 class _Reading extends StatelessWidget {
   const _Reading(
-      {required this.icon, required this.label, required this.value});
+      {required this.icon,
+      required this.label,
+      required this.value,
+      this.status,
+      this.color});
   final IconData icon;
+  final Color? color;
   final String label;
-  final String? value;
+  final String? value, status;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final caption =
+        theme.textTheme.labelMedium?.copyWith(color: colors.onPrimaryContainer);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
@@ -210,12 +254,9 @@ class _Reading extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Icon(icon, size: 18, color: colors.onPrimaryContainer),
+            Icon(icon, size: 18, color: color ?? colors.onPrimaryContainer),
             const SizedBox(width: 4),
-            Flexible(
-                child: Text(label,
-                    style: theme.textTheme.labelMedium
-                        ?.copyWith(color: colors.onPrimaryContainer))),
+            Flexible(child: Text(label, style: caption)),
           ]),
           const SizedBox(height: 4),
           Text(value ?? AppLocalizations.of(context).healthUnknown,
@@ -224,7 +265,8 @@ class _Reading extends StatelessWidget {
                       : theme.textTheme.headlineSmall)
                   ?.copyWith(
                       fontWeight: FontWeight.w600,
-                      color: colors.onPrimaryContainer)),
+                      color: color ?? colors.onPrimaryContainer)),
+          if (status != null) Text(status!, style: caption),
         ]),
       ),
     );
