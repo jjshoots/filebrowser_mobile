@@ -135,6 +135,14 @@ void main() {
       expect(usage.total, 10);
     });
 
+    test('diskUsage never substitutes another drive for a missing selection',
+        () async {
+      final (client, _) = makeClient((_) => MockAdapter.json({
+            'other': {'used': 2, 'total': 8},
+          }));
+      expect(await client.diskUsage(), isNull);
+    });
+
     test('listSources keys sources by name and maps usage', () async {
       final (client, _) = makeClient((_) => MockAdapter.json({
             'mydisk': {'name': 'mydisk', 'used': 4, 'total': 10},

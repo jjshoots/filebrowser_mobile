@@ -76,9 +76,16 @@ Timestamps use Unix seconds. Each drive carries its own sample time. See [the co
 The phone refreshes every 30 seconds while you use **Health**. Pull to refresh manually.
 
 - CPU usage covers a one-second sample across logical CPUs. RAM usage equals total memory minus available memory.
+- The collector reads labeled system and CPU sensors from Linux hardware monitors and thermal zones in `/sys/class`.
+  The optional `host.systemTemperatureC` and `host.cpuTemperatureC` fields contain the highest valid reading in each group in degrees Celsius.
+  **Health** prefers the system sensor, then the CPU. If both readings are missing, **Hottest drive** shows the highest recent SMART temperature.
+  Drive readings can predate the host update. Expand a drive to check its sample time.
 - **Out of date** indicates an old reading, a missing or future timestamp, or a failed refresh.
   Host samples expire after two minutes. Drive samples expire after 15 minutes. The app allows one minute of clock skew.
 - **Check drive** can reflect historical errors even when SMART passes. Expand the drive to inspect the counters and last self-test.
+- **Power-on hours** shows the drive's total hours and the equivalent duration in days and hours.
+  **Last self-test** uses the difference between two power-on readings. This interval excludes time when the drive was off.
+  If the current reading is missing or stale, the app shows the drive's runtime at the test.
 - **Unavailable** means the monitor lacks a reading. Standby drives and unsupported attributes can produce missing values.
 - **Endurance used** measures SSD wear when the device reports it. A value of 0% differs from a missing value.
 

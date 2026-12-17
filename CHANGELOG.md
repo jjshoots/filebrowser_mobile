@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- Check used, total, and free space on the selected drive in **Files**. The storage bar appears in list and grid views.
+- Open **Health** to see CPU usage, RAM usage, and temperature together. The temperature meter identifies the sensor and shows **Normal**, **Warm**, or **Hot**.
+- Expand a drive to see its power-on hours and the equivalent in days and hours. The last self-test age excludes time the drive spent off.
+
+To see system or CPU temperatures, update the [private monitor](https://github.com/adacch1/ametsuyu-files/blob/v1.2.0/tool/health/README.md).
+If neither sensor reports a temperature, **Health** uses the hottest recent drive reading.
+
+Before updating, finish any pending transfers. Android restarts the app during installation.
+
 ## 1.1.0
 
 - Open **Health** to check NAS CPU and RAM usage, uptime, hardware, and operating system.

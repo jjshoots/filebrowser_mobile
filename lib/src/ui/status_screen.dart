@@ -29,8 +29,6 @@ Future<FbServerCaps?> tryLoadSettings(FileBrowserClient client) async {
 
 /// Status / Settings page: disk usage, the signed-in user, and (when the user
 /// is an admin) server info — plus Lock and Sign-out actions.
-///
-/// Disk usage is intentionally surfaced here and NOT on the main grid.
 class StatusScreen extends StatefulWidget {
   const StatusScreen({
     super.key,

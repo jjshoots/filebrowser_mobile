@@ -3,6 +3,23 @@ import 'package:flutter/physics.dart';
 
 import '../../l10n/app_localizations.dart';
 
+({Color color, String status}) temperatureStyle(
+    BuildContext context, int degrees,
+    {bool cpu = false}) {
+  final loc = AppLocalizations.of(context);
+  final colors = Theme.of(context).colorScheme;
+  if (degrees >= (cpu ? 85 : 55)) {
+    return (color: colors.error, status: loc.healthHot);
+  }
+  if (degrees >= (cpu ? 70 : 45)) {
+    final yellow = colors.brightness == Brightness.dark
+        ? const Color(0xffffda65)
+        : const Color(0xff806000);
+    return (color: yellow, status: loc.healthWarm);
+  }
+  return (color: colors.primary, status: loc.healthNormal);
+}
+
 String healthTime(BuildContext context, DateTime? value) {
   if (value == null) return AppLocalizations.of(context).healthUnknown;
   final local = value.toLocal();
@@ -22,12 +39,14 @@ class HealthExpansionCard extends StatelessWidget {
     required this.statusIcon,
     required this.statusColor,
     required this.details,
+    this.summarySuffix,
     this.onExpansionChanged,
     this.activity,
   });
 
   final IconData icon, statusIcon;
   final String title, summary, status;
+  final TextSpan? summarySuffix;
   final Color statusColor;
   final Widget details;
   final Widget? activity;
@@ -62,8 +81,14 @@ class HealthExpansionCard extends StatelessWidget {
         title: Text(title, style: theme.textTheme.titleMedium),
         subtitle:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (summary.isNotEmpty)
-            Text(summary,
+          if (summary.isNotEmpty || summarySuffix != null)
+            Text.rich(
+                TextSpan(text: summary, children: [
+                  if (summarySuffix != null) ...[
+                    if (summary.isNotEmpty) const TextSpan(text: ' · '),
+                    summarySuffix!,
+                  ]
+                ]),
                 style: theme.textTheme.bodyMedium
                     ?.copyWith(color: colors.onSurfaceVariant)),
           const SizedBox(height: 4),

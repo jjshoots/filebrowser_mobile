@@ -44,6 +44,19 @@ void main() {
       expect(u!.total, 1024 * 1024);
       expect(u.used, 512 * 1024);
     });
+
+    test('missing or inconsistent readings never imply free space', () {
+      for (final reading in [null, -1, 11, 'bad']) {
+        expect(FbUsage.fromJsonOrNull({'total': 10, 'used': reading}), isNull);
+      }
+      expect(FbUsage.fromJsonOrNull({'total': 10, 'usedAlt': 0})?.free, 10);
+      final invalid = FbSource.fromJson('bad', {
+        'total': 10,
+        'usedAlt': 3,
+        'used': 'bad',
+      });
+      expect(invalid.usage, isNull);
+    });
   });
 
   group('FbSource', () {

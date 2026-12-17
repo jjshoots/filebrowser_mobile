@@ -10,6 +10,51 @@ import monitor
 
 
 class CollectorTests(unittest.TestCase):
+    def test_host_uses_labeled_system_and_cpu_temperatures(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(collect, "SYS_CLASS", Path(directory)), \
+                patch.object(collect.time, "sleep"):
+            def sensor(number, label, value):
+                prefix = Path(directory) / "hwmon/hwmon0" / f"temp{number}"
+                prefix.parent.mkdir(parents=True, exist_ok=True)
+                Path(f"{prefix}_label").write_text(label)
+                Path(f"{prefix}_input").write_text(str(value))
+
+            sensor(1, "SYSTIN", 32600)
+            sensor(2, "Package id 0", 46000)
+            sensor(3, "Package id 1", 49000)
+            sensor(4, "Core 0", 56000)
+            sensor(5, "Composite", 70000)
+            sensor(6, "System", "broken")
+            sensor(7, "Motherboard", 200000)
+            sensor(8, "System", 90000)
+            (Path(directory) / "hwmon/hwmon0/temp8_fault").write_text("1")
+            sensor(9, "Board", 75000)
+            sensor(10, "System 2", 60000)
+            (Path(directory) / "hwmon/hwmon0/temp10_enable").write_text("0")
+            host = collect.host()
+            self.assertEqual(host.get("systemTemperatureC"), 33)
+            self.assertEqual(host.get("cpuTemperatureC"), 49)
+
+    def test_thermal_zones_and_missing_host_sensors(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(collect, "SYS_CLASS", Path(directory)), \
+                patch.object(collect.time, "sleep"):
+            zone = Path(directory) / "thermal/thermal_zone0"
+            zone.mkdir(parents=True)
+            (zone / "type").write_text("cpu-thermal\n")
+            (zone / "temp").write_text("40900\n")
+            host = collect.host()
+            self.assertIsNone(host.get("systemTemperatureC"))
+            self.assertEqual(host.get("cpuTemperatureC"), 41)
+            (zone / "type").write_text("gpu-thermal")
+            self.assertIsNone(collect.host().get("cpuTemperatureC"))
+            (zone / "type").write_text("board-thermal")
+            (zone / "temp").write_text("0")
+            self.assertEqual(collect.host().get("systemTemperatureC"), 0)
+            (zone / "temp").unlink()
+            self.assertIsNone(collect.host().get("systemTemperatureC"))
+
     def test_pool_metrics_refresh_even_with_cached_smart_readings(self):
         pool = {
             "state": "ONLINE", "error_count": 0, "pool_guid": "private-guid",

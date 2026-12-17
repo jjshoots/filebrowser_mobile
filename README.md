@@ -43,6 +43,7 @@ To require an unlock again, open the account menu and choose **Lock**. To remove
 | Task | How to do it |
 | --- | --- |
 | Switch drives | In **Files**, tap the drive name and select another drive. To refresh the list, open the account menu and choose **Switch drive**. |
+| Check storage | In **Files**, check the bar for used, total, and free space on the selected drive. Pull to refresh. |
 | Return to a folder | Press **Back** or tap the folder arrow. The app restores your scroll position in the parent folder. |
 | Find a file | Enter at least three characters in **Search files** to search the open folder and its subfolders. |
 | Browse photos | Switch to **Grid view**. Tap a photo, swipe through the gallery, or pinch to zoom. |
@@ -78,7 +79,7 @@ If your token omits modify permission, the app disables rename, move, and delete
 ## Set up NAS health
 
 **Health** shows the storage host and its physical drives. Several FileBrowser sources can share one disk.
-To check space on a FileBrowser source, open **Status** from the account menu.
+**Files** and **Status** show space on the selected drive when the server reports its capacity and usage.
 Files, transfers, and links work without a monitor.
 
 ### Connect your phone
@@ -95,8 +96,18 @@ If you manage the NAS yourself, [deploy the private monitor](#deploy-the-private
 4. In **Read-only token**, paste the token without the `Bearer` prefix.
 5. Tap **Connect**. The app verifies the connection before saving it.
 
-Check the update time, CPU usage, and RAM usage. Under **Physical drives**, tap a drive to see its SMART results, temperature, and diagnostics.
+Check the update time, temperature, CPU usage, and RAM usage. The temperature label identifies the sensor.
+If the monitor lacks a system reading, **Health** shows the CPU temperature or, if neither is available, the hottest drive.
+Under **Physical drives**, tap a drive to see its SMART results, sample time, temperature, and diagnostics.
 The app refreshes every 30 seconds while you view **Health**. You can also pull to refresh.
+
+The **Temp** bar uses a 0–100 °C scale. The number shows the actual reading, even outside that range.
+The colors help you compare readings. Check your hardware specifications for operating limits.
+
+| Sensor | Blue (normal) | Yellow (warm) | Red (hot) |
+| --- | --- | --- | --- |
+| CPU | Under 70 °C | 70–84 °C | 85 °C or higher |
+| System or drive | Under 45 °C | 45–54 °C | 55 °C or higher |
 
 If the monitor reports **ZFS pools**, tap a pool to check space, fragmentation, and the most recent scrub or resilver.
 **Pool errors** shows data, read, write, and checksum errors. **Pool devices** lists individual mirror members and cache devices.
