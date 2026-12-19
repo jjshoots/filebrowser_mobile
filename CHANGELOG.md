@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+- Choose **Sign in with OpenCloud** to enter your password in your browser. Your server administrator must [register the app](https://github.com/adacch1/ametsuyu-files/blob/v1.3.0/docs/opencloud-oidc.yaml).
+- To connect without browser sign-in, choose **Use an app token**. Saved Quantum accounts keep their sign-in settings.
+- Use **Add drive** in **Files** to connect more accounts. Rename each connection to tell drives with matching names apart.
+- Choose an OpenCloud Space in the drive picker. Browse folders, search for files, preview photos and text, and stream videos.
+- Upload files and folders, download ZIP archives, and manage password-protected links.
+- Switch apps during transfers. One Android notification shows your upload and download counts, combined progress, and speed.
+- If you remove the app from Recents or force it to stop, uploads for remembered accounts pause. Reopen **Transfers** and tap **Resume**.
+- The app reopens your last account and drive by default. For a temporary session, clear **Remember me** when you sign in.
+
+Before updating, finish any pending transfers. Android restarts the app during installation.
+
 ## 1.2.0
 
 - Check used, total, and free space on the selected drive in **Files**. The storage bar appears in list and grid views.

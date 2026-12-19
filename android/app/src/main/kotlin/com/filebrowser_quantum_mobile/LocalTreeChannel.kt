@@ -61,6 +61,7 @@ class LocalTreeChannel private constructor(context: Context) :
             when (call.method) {
                 "name" -> result.success(displayName(uriArg(call, "treeUri")))
                 "list" -> result.success(listTree(uriArg(call, "treeUri")))
+                "modified" -> result.success(lastModified(uriArg(call, "uri")))
                 "size" -> result.success(statSize(uriArg(call, "uri")))
                 "read" -> result.success(
                     readRange(uriArg(call, "uri"), longArg(call, "offset"), longArg(call, "length").toInt())
@@ -76,6 +77,20 @@ class LocalTreeChannel private constructor(context: Context) :
             // StackOverflowError (deep tree) on the background queue would
             // otherwise crash the app instead of failing this one call.
             result.error("local_tree", "Android could not read the selected file or folder.", null)
+        }
+    }
+
+    private fun lastModified(uri: Uri): Long? {
+        val column = Document.COLUMN_LAST_MODIFIED
+        return try {
+            resolver.query(uri, arrayOf(column), null, null, null)?.use {
+                val index = it.getColumnIndex(column)
+                if (index < 0 || !it.moveToFirst() || it.isNull(index)) null
+                else it.getLong(index).takeIf { value -> value > 0 }
+            }
+        } catch (_: RuntimeException) {
+            // Some share providers support only the display name and size.
+            null
         }
     }
 

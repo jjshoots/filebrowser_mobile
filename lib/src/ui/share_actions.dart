@@ -36,9 +36,10 @@ class ShareOptions {
 }
 
 ShareOptions shareOptionsFor(List<FbResource> items) {
-  final allFiles = items.isNotEmpty && items.every((item) => !item.isDir);
+  final allFiles = items.isNotEmpty &&
+      items.every((item) => !item.isDir && item.canDownload);
   return ShareOptions(
-    canShareLink: items.length == 1,
+    canShareLink: items.length == 1 && items.single.canShareLink,
     canSendFiles: allFiles,
     totalSendBytes:
         allFiles ? items.fold(0, (sum, item) => sum + item.size) : 0,

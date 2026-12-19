@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
+import '../api/media_transport.dart';
 import '../api/models.dart';
 import 'selection_controller.dart';
 
@@ -194,7 +195,7 @@ class FilePreview extends StatelessWidget {
         painter: const _FolderPainter(),
       ));
     }
-    if (item.isViewableMedia) {
+    if (item.isViewableMedia && item.canDownload) {
       final url = client.previewUri(item.path);
       return Stack(
         fit: StackFit.expand,
@@ -202,7 +203,7 @@ class FilePreview extends StatelessWidget {
           CachedNetworkImage(
             imageUrl: url.toString(),
             cacheKey: client.previewCacheKey(url),
-            httpHeaders: client.authHeaders,
+            httpHeaders: PreviewCache.headersFor(client),
             fit: BoxFit.cover,
             placeholder: (_, __) =>
                 ColoredBox(color: colors.surfaceContainerHigh),

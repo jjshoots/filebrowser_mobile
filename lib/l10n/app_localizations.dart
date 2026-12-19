@@ -229,8 +229,26 @@ abstract class AppLocalizations {
   /// Sign-in instructions
   ///
   /// In en, this message translates to:
-  /// **'Sign in to your FileBrowser Quantum server.'**
+  /// **'Sign in to your server.'**
   String get loginTitle;
+
+  /// Accessibility label for the server type selector
+  ///
+  /// In en, this message translates to:
+  /// **'Server type'**
+  String get loginServerTypeLabel;
+
+  /// FileBrowser Quantum option in the server type selector
+  ///
+  /// In en, this message translates to:
+  /// **'Quantum'**
+  String get loginServerTypeQuantum;
+
+  /// OpenCloud option in the server type selector
+  ///
+  /// In en, this message translates to:
+  /// **'OpenCloud'**
+  String get loginServerTypeOpenCloud;
 
   /// Label of the server URL field
   ///
@@ -255,6 +273,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Password'**
   String get loginPasswordLabel;
+
+  /// Open the OpenCloud sign-in page in the browser
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in with OpenCloud'**
+  String get loginBrowser;
+
+  /// How to sign in through the OpenCloud identity provider
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your username and password in your browser. If your server supports email sign-in, you can use your email address.'**
+  String get loginBrowserHint;
+
+  /// How to recover when browser sign-in fails
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t sign in with OpenCloud. Check the server address and app registration, or use an app token.'**
+  String get loginBrowserError;
+
+  /// Show the OpenCloud app token form
+  ///
+  /// In en, this message translates to:
+  /// **'Use an app token'**
+  String get loginUseAppToken;
+
+  /// Return to OpenCloud browser sign-in
+  ///
+  /// In en, this message translates to:
+  /// **'Use browser sign-in'**
+  String get loginUseBrowser;
+
+  /// Label of the OpenCloud app token field
+  ///
+  /// In en, this message translates to:
+  /// **'App token'**
+  String get loginAppTokenLabel;
+
+  /// Where to create the app token for OpenCloud sign-in
+  ///
+  /// In en, this message translates to:
+  /// **'In OpenCloud, open Manage account and select App Tokens.'**
+  String get loginAppTokenHint;
 
   /// Validator message for an empty required field
   ///
@@ -310,6 +370,18 @@ abstract class AppLocalizations {
   /// **'Hide password'**
   String get loginHidePassword;
 
+  /// Tooltip to reveal the OpenCloud app token
+  ///
+  /// In en, this message translates to:
+  /// **'Show app token'**
+  String get loginShowAppToken;
+
+  /// Tooltip to obscure the OpenCloud app token
+  ///
+  /// In en, this message translates to:
+  /// **'Hide app token'**
+  String get loginHideAppToken;
+
   /// Lock screen headline
   ///
   /// In en, this message translates to:
@@ -325,7 +397,7 @@ abstract class AppLocalizations {
   /// Lock screen action to forget and set up another server
   ///
   /// In en, this message translates to:
-  /// **'Use a different server'**
+  /// **'Forget current account'**
   String get lockUseDifferentServer;
 
   /// Drive picker title
@@ -334,17 +406,83 @@ abstract class AppLocalizations {
   /// **'Choose a drive'**
   String get sourceSelectTitle;
 
+  /// OpenCloud space picker title
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a space'**
+  String get sourceSelectSpaceTitle;
+
   /// Open the drive picker from Files
   ///
   /// In en, this message translates to:
   /// **'Switch drive'**
   String get switchDrive;
 
-  /// Drive discovery found no alternatives
+  /// No description provided for @addDrive.
   ///
   /// In en, this message translates to:
-  /// **'Your server lists no other drives for this account.'**
-  String get noOtherDrives;
+  /// **'Add drive'**
+  String get addDrive;
+
+  /// No description provided for @renameConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename connection'**
+  String get renameConnection;
+
+  /// No description provided for @connectionName.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection name'**
+  String get connectionName;
+
+  /// No description provided for @duplicateConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a different connection name.'**
+  String get duplicateConnection;
+
+  /// No description provided for @connectionRenameFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t save the connection name. Try again.'**
+  String get connectionRenameFailed;
+
+  /// No description provided for @driveSignInFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t open this account. Check your server URL, sign-in details, and drive access.'**
+  String get driveSignInFailed;
+
+  /// No description provided for @driveChangeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t switch accounts. Try again.'**
+  String get driveChangeFailed;
+
+  /// No description provided for @driveActiveTransfers.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish or cancel your transfers before you switch accounts.'**
+  String get driveActiveTransfers;
+
+  /// No description provided for @driveAlreadySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'You already saved this account. Choose it from Switch drive.'**
+  String get driveAlreadySaved;
+
+  /// No description provided for @driveUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This drive is no longer available. Use Add drive to check your access.'**
+  String get driveUnavailable;
+
+  /// No description provided for @driveRememberHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Reopen this account and drive when I start the app.'**
+  String get driveRememberHint;
 
   /// Lock action labelled with the signed-in username
   ///
@@ -1013,6 +1151,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Expires'**
   String get shareDialogExpiresLabel;
+
+  /// OpenCloud rounds link expiry to the end of the selected UTC day.
+  ///
+  /// In en, this message translates to:
+  /// **'Links expire at 23:59:59 UTC on the selected date.'**
+  String get shareOpenCloudExpiry;
 
   /// Label of the expiry unit dropdown
   ///

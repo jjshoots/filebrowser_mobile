@@ -1,7 +1,7 @@
 name: filebrowser_mobile
-description: Ametsuyu Files for Android connects to your FileBrowser Quantum server.
+description: Ametsuyu Files for Android connects to FileBrowser Quantum and OpenCloud.
 publish_to: "none"
-version: 1.2.0+18
+version: 1.3.0+22
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -15,7 +15,9 @@ dependencies:
 
   # Networking
   dio: ^5.7.0
+  flutter_appauth: 12.1.0
   http: ^1.7.0
+  xml: ^7.0.1
 
   # In-app media: gallery grid thumbnails, zoomable photo viewer, video player
   cached_network_image: ^3.4.0

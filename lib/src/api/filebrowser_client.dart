@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
 import 'models.dart';
+import 'upload_body.dart';
 
 /// Thrown when the session can no longer be refreshed: a 401 was met and a
 /// `/api/auth/renew` attempt also failed (or the token is structurally
@@ -60,6 +61,8 @@ class FileBrowserClient {
   }
 
   final Dio _dio;
+  Dio get transport => _dio;
+  bool get isOpenCloud => false;
   final String _baseUrl;
 
   // Marks the internal `/api/auth/renew` call so a 401 on renew itself is NOT
@@ -95,6 +98,7 @@ class FileBrowserClient {
   /// Name of the currently selected source, injected into every path-scoped
   /// request. Null until the UI selects one after login.
   String? get source => _source;
+  String? get sourceName => source;
 
   /// Selects the current source (see [source]).
   void setSource(String name) => _source = name;
@@ -385,6 +389,9 @@ class FileBrowserClient {
         {'file': path, if (algo != null) 'algo': algo},
       );
 
+  Uri archiveUri(String dirPath, List<FbResource> items) =>
+      rawBundleDownloadUri(dirPath, [for (final item in items) item.name]);
+
   /// Archive download URL for several entries that live directly inside
   /// [dirPath]: each `file` param is the full source-scoped path
   /// (`join(dirPath, name)`), repeated, with `algo` (zip/tar.gz).
@@ -407,7 +414,7 @@ class FileBrowserClient {
         rawUri(path),
         options: Options(
           headers: {
-            ...?_bearer(),
+            ...authHeaders,
             if (maxBytes != null) ...{
               'Range': 'bytes=0-$maxBytes',
               'Accept-Encoding': 'identity',
@@ -511,7 +518,7 @@ class FileBrowserClient {
     await renewIfNeeded();
     await _dio.postUri(
       uploadUri(path, override: override),
-      data: Stream<Uint8List>.fromIterable([bytes]),
+      data: uploadBody(bytes),
       options: Options(
         headers: {
           ...?_bearer(),
@@ -537,6 +544,9 @@ class FileBrowserClient {
         'X-File-Total-Size': '$totalSize',
         'X-File-Upload-Session': session ?? const Uuid().v4(),
       };
+
+  /// Release a paused upload. Quantum discards canceled chunks on the server.
+  Future<void> discardUpload(String path, {required String session}) async {}
 
   /// Signals a graceful pause for the chunked upload at [path]
   /// (`POST /api/resources/pause`). The server truncates the in-flight chunk
@@ -609,10 +619,14 @@ class FileBrowserClient {
       try {
         await makeDirectory(path, cancelToken: cancelToken);
       } on DioException catch (e) {
-        if (e.response?.statusCode != 409) rethrow;
+        if (!await directoryAlreadyExists(path, e, cancelToken)) rethrow;
       }
     }
   }
+
+  Future<bool> directoryAlreadyExists(
+          String path, DioException error, CancelToken? cancelToken) async =>
+      error.response?.statusCode == 409;
 
   Future<void> delete(String path) async {
     await renewIfNeeded();

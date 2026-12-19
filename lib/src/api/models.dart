@@ -35,7 +35,13 @@ enum SortKey { name, size, modified }
 /// open the in-app image/video viewer, or hand a non-media file off to a native
 /// Android app via open-with. Kept widget-free so the routing decision is pure
 /// and unit-testable (see [FbResource.activation]).
-enum ResourceActivation { openFolder, viewImage, playVideo, viewText, openExternally }
+enum ResourceActivation {
+  openFolder,
+  viewImage,
+  playVideo,
+  viewText,
+  openExternally
+}
 
 /// Human-readable byte size, e.g. `512 B`, `1.5 KB`, `2.0 GB`.
 ///
@@ -100,6 +106,8 @@ class FbResource {
     this.extension,
     this.items = const [],
     this.hasSkippedItems = false,
+    this.davPermissions,
+    this.davId,
   });
 
   /// Server-relative path, e.g. `/photos/img.jpg`.
@@ -124,6 +132,17 @@ class FbResource {
   /// Children, populated only when [isDir] is true and this is a listing.
   final List<FbResource> items;
   final bool hasSkippedItems;
+
+  /// OpenCloud reports permissions for each item. Quantum uses account claims.
+  final String? davPermissions;
+  final String? davId;
+
+  bool allows(String permission) =>
+      davPermissions?.contains(permission) ?? true;
+
+  // OpenCloud uses R for sharing and X for the secure viewer role.
+  bool get canShareLink => allows('R');
+  bool get canDownload => !(davPermissions?.contains('X') ?? false);
 
   factory FbResource.fromJson(Map<String, dynamic> json) =>
       _parse(json, (json['name'] ?? '') as String);
@@ -160,7 +179,8 @@ class FbResource {
           final target = raw['path'];
           if (child is! String ||
               !_isRemoteName(child) ||
-              (target != null && target != '' &&
+              (target != null &&
+                  target != '' &&
                   (target is! String || !isUsableRemotePath(target)))) {
             skipped = true;
             continue;
@@ -187,19 +207,74 @@ class FbResource {
   }
 
   static const _imageExts = {
-    'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'svg'
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'bmp',
+    'heic',
+    'heif',
+    'tif',
+    'tiff',
+    'svg'
   };
   static const _videoExts = {
-    'mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', '3gp', 'flv', 'wmv', 'mpeg', 'mpg'
+    'mp4',
+    'mov',
+    'mkv',
+    'webm',
+    'avi',
+    'm4v',
+    '3gp',
+    'flv',
+    'wmv',
+    'mpeg',
+    'mpg'
   };
   static const _audioExts = {
-    'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aiff', 'alac'
+    'mp3',
+    'm4a',
+    'aac',
+    'wav',
+    'flac',
+    'ogg',
+    'oga',
+    'opus',
+    'wma',
+    'aiff',
+    'alac'
   };
   static const _pdfExts = {'pdf'};
   static const _textExts = {
-    'txt', 'md', 'markdown', 'log', 'json', 'yaml', 'yml', 'xml', 'csv', 'ini',
-    'conf', 'sh', 'dart', 'js', 'ts', 'html', 'htm', 'css', 'c', 'h', 'cpp',
-    'java', 'kt', 'py', 'go', 'rs', 'toml', 'rtf'
+    'txt',
+    'md',
+    'markdown',
+    'log',
+    'json',
+    'yaml',
+    'yml',
+    'xml',
+    'csv',
+    'ini',
+    'conf',
+    'sh',
+    'dart',
+    'js',
+    'ts',
+    'html',
+    'htm',
+    'css',
+    'c',
+    'h',
+    'cpp',
+    'java',
+    'kt',
+    'py',
+    'go',
+    'rs',
+    'toml',
+    'rtf'
   };
 
   String get _ext {
@@ -226,6 +301,7 @@ class FbResource {
   /// routing so the decision can be unit-tested without the widget tree.
   ResourceActivation get activation {
     if (isDir) return ResourceActivation.openFolder;
+    if (!canDownload) return ResourceActivation.openExternally;
     if (isImage) return ResourceActivation.viewImage;
     if (isVideo) return ResourceActivation.playVideo;
     if (isText) return ResourceActivation.viewText;
@@ -254,7 +330,8 @@ class FbResource {
           c = a.size.compareTo(b.size);
           break;
         case SortKey.modified:
-          c = (a.modified ?? '').compareTo(b.modified ?? ''); // ISO8601 sorts lexically
+          c = (a.modified ?? '')
+              .compareTo(b.modified ?? ''); // ISO8601 sorts lexically
           break;
       }
       if (c == 0 && key != SortKey.name) c = a.compareName(b);
@@ -283,7 +360,8 @@ class FbUser {
   final bool canModify;
 
   /// Reads global permissions when the session token includes them.
-  factory FbUser.fromClaims(Map<String, dynamic> claims, {String username = ''}) {
+  factory FbUser.fromClaims(Map<String, dynamic> claims,
+      {String username = ''}) {
     final perm = (claims['Permissions'] as Map<String, dynamic>?) ??
         (claims['permissions'] as Map<String, dynamic>?) ??
         const {};
@@ -297,7 +375,13 @@ class FbUser {
 
 /// A single hit from `GET /api/tools/search`.
 class FbSearchResult {
-  FbSearchResult({required this.path, required this.isDir, this.source});
+  FbSearchResult(
+      {required this.path,
+      required this.isDir,
+      this.source,
+      this.davPermissions});
+
+  final String? davPermissions;
 
   /// Path relative to the search folder. Directory paths end in a slash.
   final String path;
@@ -401,13 +485,7 @@ class FbSource {
       );
 }
 
-/// A share link, from the `/api/share*` endpoints.
-///
-/// The server never returns the bcrypt password hash; it exposes only
-/// [hasPassword]. [token] (a URL-safe bypass token used to download
-/// password-protected shares) is returned only when the share is password
-/// protected, so it stays nullable. Extra fields the server may attach
-/// (downloadsLimit, shareType, …) are ignored.
+/// A public link and the metadata needed to display or revoke it.
 class FbShare {
   FbShare({
     required this.hash,
@@ -418,9 +496,10 @@ class FbShare {
     this.username,
     this.userID,
     this.token,
+    this.webUrl,
   });
 
-  /// Short random id used to build the public share URL (`/share/<hash>`).
+  /// Revocation identifier. Quantum also uses it in the share page URL.
   final String hash;
 
   /// Source-scoped path that is shared.
@@ -438,17 +517,19 @@ class FbShare {
   final bool hasPassword;
   final int? userID;
 
-  /// Bypass token for downloading a password-protected share; null otherwise.
+  /// Quantum bypass token for downloading a password-protected share.
   final String? token;
+
+  /// Validated public URL from OpenCloud. Quantum uses [hash] to build its URL.
+  final Uri? webUrl;
 
   /// Whether the share has a finite expiry that is already in the past.
   bool get isExpired =>
       expire != 0 && expire <= DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   /// Expiry as a `DateTime` (local), or null when the share never expires.
-  DateTime? get expiresAt => expire == 0
-      ? null
-      : DateTime.fromMillisecondsSinceEpoch(expire * 1000);
+  DateTime? get expiresAt =>
+      expire == 0 ? null : DateTime.fromMillisecondsSinceEpoch(expire * 1000);
 
   factory FbShare.fromJson(Map<String, dynamic> json) => FbShare(
         hash: (json['hash'] ?? '') as String,

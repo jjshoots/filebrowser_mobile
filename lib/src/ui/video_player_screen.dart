@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../api/media_transport.dart';
+import '../api/opencloud_client.dart';
 import '../api/models.dart';
 import 'error_display.dart';
 import 'file_details_sheet.dart';
@@ -64,7 +65,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     try {
       final headers = widget.client?.authHeaders ?? widget.headers;
       if (Platform.isAndroid) {
-        final stream = await VideoStream.open(widget.url, headers);
+        final client = widget.client;
+        final stream = await VideoStream.open(widget.url, headers,
+            freshHeaders: client is OpenCloudClient && client.oidcUserId != null
+                ? client.freshHeaders
+                : null,
+            onSessionExpired: widget.client?.isOpenCloud == true
+                ? widget.client?.onSessionExpired
+                : null);
         if (!mounted) {
           await stream.close();
           return;

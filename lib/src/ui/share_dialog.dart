@@ -8,11 +8,8 @@ import '../api/models.dart';
 import '../api/share_link.dart';
 import 'error_display.dart';
 
-/// Opens the create-share flow for [item]: an options dialog (optional password,
-/// optional expiry) that, on confirm, calls [FileBrowserClient.createShare] and
-/// then shows the resulting public link (copyable + system share-sheet).
-///
-/// Returns true when a share was created (so callers can refresh a list).
+/// Prompts for link options and displays the resulting public link for [item].
+/// Returns true when the server creates the link.
 Future<bool> showCreateShareDialog(
   BuildContext context, {
   required FileBrowserClient client,
@@ -20,13 +17,16 @@ Future<bool> showCreateShareDialog(
 }) async {
   final options = await showDialog<_ShareOptions>(
     context: context,
-    builder: (_) => _ShareOptionsDialog(name: item.name),
+    builder: (_) =>
+        _ShareOptionsDialog(name: item.name, openCloud: client.isOpenCloud),
   );
   if (options == null || !context.mounted) return false;
 
   final messenger = ScaffoldMessenger.of(context);
   final loc = AppLocalizations.of(context);
-  final expiry = shareExpiryParams(options.amount, options.unit);
+  final expiry = options.date == null
+      ? shareExpiryParams(options.amount, options.unit)
+      : (expires: options.date, unit: 'date');
   FbShare share;
   try {
     share = await client.createShare(
@@ -36,7 +36,9 @@ Future<bool> showCreateShareDialog(
       unit: expiry.unit,
     );
   } catch (e) {
-    showErrorSnackBar(messenger, loc.shareCouldNotCreate('$e'));
+    if (context.mounted && messenger.mounted) {
+      showErrorSnackBar(messenger, loc.shareCouldNotCreate('$e'));
+    }
     return false;
   }
   if (!context.mounted) return true;
@@ -53,7 +55,7 @@ Future<void> showShareResultDialog(
   required String baseUrl,
   required FbShare share,
 }) {
-  final url = publicShareUrl(baseUrl, share.hash);
+  final url = publicShareUrl(baseUrl, share.hash, webUrl: share.webUrl);
   return showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -113,15 +115,17 @@ Future<void> showShareResultDialog(
 
 /// User's create-share choices (password + expiry amount/unit).
 class _ShareOptions {
-  const _ShareOptions(this.password, this.amount, this.unit);
+  const _ShareOptions(this.password, this.amount, this.unit, this.date);
+  final String? date;
   final String password;
   final int amount;
   final ShareExpiryUnit unit;
 }
 
 class _ShareOptionsDialog extends StatefulWidget {
-  const _ShareOptionsDialog({required this.name});
+  const _ShareOptionsDialog({required this.name, required this.openCloud});
   final String name;
+  final bool openCloud;
 
   @override
   State<_ShareOptionsDialog> createState() => _ShareOptionsDialogState();
@@ -132,6 +136,8 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
   final _amount = TextEditingController(text: '7');
   ShareExpiryUnit _unit = ShareExpiryUnit.never;
   bool _obscure = true;
+  bool _passwordMissing = false;
+  DateTime? _date;
   String? _amountError;
 
   @override
@@ -146,6 +152,7 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
     final loc = AppLocalizations.of(context);
     final timed = _unit != ShareExpiryUnit.never;
     return AlertDialog(
+      scrollable: true,
       title: Text(loc.browserShareLink),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -158,8 +165,14 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
           TextField(
             controller: _password,
             obscureText: _obscure,
+            onChanged: (_) {
+              if (_passwordMissing) setState(() => _passwordMissing = false);
+            },
             decoration: InputDecoration(
-              labelText: loc.shareDialogPasswordLabel,
+              labelText: widget.openCloud
+                  ? loc.loginPasswordLabel
+                  : loc.shareDialogPasswordLabel,
+              errorText: _passwordMissing ? loc.loginValidationRequired : null,
               suffixIcon: IconButton(
                 icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
                 tooltip:
@@ -169,43 +182,74 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (timed) ...[
-                SizedBox(
-                  width: 72,
-                  child: TextField(
-                    controller: _amount,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) {
-                      if (_amountError != null) {
-                        setState(() => _amountError = null);
-                      }
-                    },
-                    decoration: InputDecoration(
-                      labelText: loc.shareDialogExpiresLabel,
-                      errorText: _amountError,
+          if (widget.openCloud) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.calendar_today_outlined),
+              title: Text(loc.shareDialogExpiryLabel),
+              subtitle: Text(_date == null
+                  ? ShareExpiryUnit.never.label
+                  : MaterialLocalizations.of(context).formatMediumDate(_date!)),
+              trailing: _date == null
+                  ? null
+                  : IconButton(
+                      tooltip:
+                          MaterialLocalizations.of(context).deleteButtonTooltip,
+                      icon: const Icon(Icons.clear),
+                      onPressed: () => setState(() => _date = null),
+                    ),
+              onTap: () async {
+                final now = DateTime.now().toUtc();
+                final today = DateTime(now.year, now.month, now.day);
+                final picked = await showDatePicker(
+                    context: context,
+                    firstDate: today,
+                    currentDate: today,
+                    initialDate: _date?.isAfter(today) == true ? _date : today,
+                    lastDate: DateTime(9999, 12, 31));
+                if (picked != null && mounted) setState(() => _date = picked);
+              },
+            ),
+            Text(loc.shareOpenCloudExpiry,
+                style: Theme.of(context).textTheme.bodySmall),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (timed) ...[
+                  SizedBox(
+                    width: 72,
+                    child: TextField(
+                      controller: _amount,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) {
+                        if (_amountError != null) {
+                          setState(() => _amountError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: loc.shareDialogExpiresLabel,
+                        errorText: _amountError,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: DropdownButtonFormField<ShareExpiryUnit>(
+                    initialValue: _unit,
+                    decoration:
+                        InputDecoration(labelText: loc.shareDialogExpiryLabel),
+                    items: [
+                      for (final u in ShareExpiryUnit.values)
+                        DropdownMenuItem(value: u, child: Text(u.label)),
+                    ],
+                    onChanged: (u) =>
+                        setState(() => _unit = u ?? ShareExpiryUnit.never),
+                  ),
                 ),
-                const SizedBox(width: 12),
               ],
-              Expanded(
-                child: DropdownButtonFormField<ShareExpiryUnit>(
-                  initialValue: _unit,
-                  decoration:
-                      InputDecoration(labelText: loc.shareDialogExpiryLabel),
-                  items: [
-                    for (final u in ShareExpiryUnit.values)
-                      DropdownMenuItem(value: u, child: Text(u.label)),
-                  ],
-                  onChanged: (u) =>
-                      setState(() => _unit = u ?? ShareExpiryUnit.never),
-                ),
-              ),
-            ],
-          ),
+            ),
         ],
       ),
       actions: [
@@ -214,6 +258,10 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
             child: Text(loc.actionCancel)),
         FilledButton(
           onPressed: () {
+            if (widget.openCloud && _password.text.trim().isEmpty) {
+              setState(() => _passwordMissing = true);
+              return;
+            }
             final amount = int.tryParse(_amount.text.trim()) ?? 0;
             if (timed && amount <= 0) {
               setState(() => _amountError = loc.shareDialogPositiveNumber);
@@ -221,7 +269,8 @@ class _ShareOptionsDialogState extends State<_ShareOptionsDialog> {
             }
             Navigator.pop(
               context,
-              _ShareOptions(_password.text, amount, _unit),
+              _ShareOptions(_password.text, amount, _unit,
+                  _date?.toIso8601String().split('T').first),
             );
           },
           child: Text(loc.shareDialogCreateLink),

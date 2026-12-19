@@ -45,6 +45,11 @@ class FakeLocalTree implements LocalTree {
     return listing;
   }
 
+  int? modifiedTime = 1;
+
+  @override
+  Future<int?> modified(Uri file) async => modifiedTime;
+
   @override
   Future<int> size(Uri file) async {
     // Measured when called, as a provider would, then held.

@@ -63,6 +63,9 @@ abstract interface class LocalTree {
   /// The current byte length of [file], or throws.
   Future<int> size(Uri file);
 
+  /// Returns the provider's modification time, if available.
+  Future<int?> modified(Uri file);
+
   /// Exactly [length] bytes of [file] starting at [offset], or throws.
   Future<Uint8List> read(Uri file, {required int offset, required int length});
 
@@ -121,6 +124,10 @@ class ChannelLocalTree implements LocalTree {
         }
         return size;
       });
+
+  @override
+  Future<int?> modified(Uri file) => _guard('modified',
+      () => _channel.invokeMethod<int>('modified', {'uri': file.toString()}));
 
   @override
   Future<Uint8List> read(Uri file,

@@ -19,6 +19,7 @@ import 'ametsuyu_theme.dart';
 import 'batch_ops.dart';
 import 'breadcrumbs.dart';
 import 'destination_picker.dart';
+import 'drive_picker.dart';
 import 'error_display.dart';
 import 'health_screen.dart';
 import 'image_gallery_screen.dart';
@@ -232,41 +233,22 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     _open(parent == '.' ? '/' : parent);
   }
 
+  Future<void> _addDrive() => Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const LoginScreen(adding: true)));
+
   Future<void> _switchDrive({bool refresh = false}) async {
     final auth = context.read<AuthController>();
-    if (refresh) {
-      try {
-        await auth.refreshSources();
-      } catch (e) {
-        if (mounted) showErrorSnackBar(ScaffoldMessenger.of(context), '$e');
-        return;
-      }
-      if (!mounted || auth.client != _client) return;
+    if (refresh || _client.isOpenCloud) {
+      // Saved accounts stay reachable when the current server is offline.
+      unawaited(auth.refreshSources().catchError((Object _) {}));
     }
-    if (!auth.availableSources.any((name) => name != _client.source)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(_loc.noOtherDrives)));
-      return;
-    }
-    final chosen = await showModalBottomSheet<String>(
+    final add = await showModalBottomSheet<bool>(
       context: context,
       useSafeArea: true,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(AppLocalizations.of(sheet).sourceSelectTitle,
-              style: Theme.of(sheet).textTheme.titleLarge),
-          Flexible(
-            child: DriveList(
-              drives: auth.availableSources,
-              current: _client.source,
-              onSelected: (name) => Navigator.pop(sheet, name),
-            ),
-          ),
-        ]),
-      ),
+      isScrollControlled: true,
+      builder: (_) => const DrivePicker(),
     );
-    if (!mounted || chosen == null || auth.client != _client) return;
-    await auth.selectSource(chosen);
+    if (mounted && add == true && auth.client == _client) await _addDrive();
   }
 
   // --- search ----------------------------------------------------------------
@@ -364,7 +346,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
   }
 
   void _openImage(FbResource item, List<FbResource> all) {
-    final images = all.where((e) => e.isImage).toList();
+    final images = all.where((e) => e.isImage && e.canDownload).toList();
     var index = images.indexWhere((e) => e.path == item.path);
     // When opened from search the image may not be among [all]; show it alone.
     if (index < 0) {
@@ -491,7 +473,6 @@ class _BrowserScreenState extends State<_DriveBrowser> {
       await _actions.download(context, items.first);
       return;
     }
-    final names = items.map((e) => e.name).toList();
     final choice = await _actions.chooseSaveLocation(context);
     if (choice == null || !mounted) return;
     final token = await _freshToken();
@@ -500,17 +481,22 @@ class _BrowserScreenState extends State<_DriveBrowser> {
       showErrorSnackBar(messenger, loc.errorSessionExpiredDownload);
       return;
     }
-    final url = _client.rawBundleDownloadUri(_path, names, algo: 'zip');
-    final base = _path == '/' ? 'files' : p.posix.basename(_path);
-    _selection.exit();
-    await _transfers.download(
-      downloadUrl: url,
-      token: token,
-      filename: '$base.zip',
-      directory: choice.directory,
-    );
-    messenger.showSnackBar(
-        SnackBar(content: Text(loc.browserDownloadingCountZip(names.length))));
+    try {
+      final url = _client.archiveUri(_path, items);
+      final base = _path == '/' ? 'files' : p.posix.basename(_path);
+      _selection.exit();
+      await _transfers.download(
+        client: _client,
+        downloadUrl: url,
+        filename: '$base.zip',
+        directory: choice.directory,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+          content: Text(loc.browserDownloadingCountZip(items.length))));
+    } catch (error) {
+      if (mounted) showErrorSnackBar(messenger, '$error');
+    }
   }
 
   Future<void> _moveOrCopySelected(TransferOp op) async {
@@ -530,6 +516,8 @@ class _BrowserScreenState extends State<_DriveBrowser> {
           initialPath: _path,
           canCreate: context.read<AuthController>().user?.canCreate ?? false,
           movingPaths: movingDirs,
+          needsFiles: items.any((item) => !item.isDir),
+          needsFolders: items.any((item) => item.isDir),
         ),
       ),
     );
@@ -1055,7 +1043,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     }
   }
 
-  Future<void> _showCreateMenu() async {
+  Future<void> _showCreateMenu(FbResource? folder) async {
     final loc = _loc;
     await showModalBottomSheet<void>(
       context: context,
@@ -1066,32 +1054,35 @@ class _BrowserScreenState extends State<_DriveBrowser> {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
           children: [
-            ListTile(
-              leading: const Icon(Icons.upload_file),
-              title: Text(loc.browserUploadFiles),
-              subtitle: Text(loc.browserUploadFilesSubtitle),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _upload();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.drive_folder_upload_outlined),
-              title: Text(loc.browserUploadFolder),
-              subtitle: Text(loc.browserUploadFolderSubtitle),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _uploadFolder();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.create_new_folder_outlined),
-              title: Text(loc.browserNewFolder),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _newFolder();
-              },
-            ),
+            if (folder?.allows('C') ?? true)
+              ListTile(
+                leading: const Icon(Icons.upload_file),
+                title: Text(loc.browserUploadFiles),
+                subtitle: Text(loc.browserUploadFilesSubtitle),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _upload();
+                },
+              ),
+            if ((folder?.allows('K') ?? true) && (folder?.allows('C') ?? true))
+              ListTile(
+                leading: const Icon(Icons.drive_folder_upload_outlined),
+                title: Text(loc.browserUploadFolder),
+                subtitle: Text(loc.browserUploadFolderSubtitle),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _uploadFolder();
+                },
+              ),
+            if (folder?.allows('K') ?? true)
+              ListTile(
+                leading: const Icon(Icons.create_new_folder_outlined),
+                title: Text(loc.browserNewFolder),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _newFolder();
+                },
+              ),
           ],
         ),
       ),
@@ -1119,7 +1110,9 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     }
     final user = context.read<AuthController>().user;
     final selecting = context.select((SelectionController s) => s.active);
-    final showCreate = user != null && user.createPermission != false;
+    final showCreate = _client.isOpenCloud
+        ? listing != null && (listing.allows('C') || listing.allows('K'))
+        : user != null && user.createPermission != false;
     return PopScope(
       canPop: !selecting && _tab == 0 && _path == '/',
       onPopInvokedWithResult: (didPop, _) {
@@ -1154,7 +1147,8 @@ class _BrowserScreenState extends State<_DriveBrowser> {
         ),
         bottomNavigationBar: selecting
             ? Selector<SelectionController, int>(
-                selector: (_, s) => s.count.clamp(0, 2),
+                selector: (_, s) =>
+                    _client.isOpenCloud ? s.count : s.count.clamp(0, 2),
                 builder: (context, _, __) => _selectionActionBar(context, user),
               )
             : Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1169,7 +1163,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
               ]),
         floatingActionButton: _tab == 0 && !selecting && showCreate
             ? FloatingActionButton(
-                onPressed: _showCreateMenu,
+                onPressed: () => _showCreateMenu(listing),
                 tooltip: _loc.actionCreate,
                 child: const Icon(Icons.add, size: 32),
               )
@@ -1281,6 +1275,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
             tooltip: loc.browserMoreOptionsTooltip,
             position: PopupMenuPosition.under,
             onSelected: (v) {
+              if (v == 'add') _addDrive();
               if (v == 'drive') _switchDrive(refresh: true);
               if (v == 'refresh') _open(_path);
               if (v == 'status') _openStatus();
@@ -1293,6 +1288,7 @@ class _BrowserScreenState extends State<_DriveBrowser> {
             itemBuilder: (_) => [
               for (final (value, icon, label) in [
                 ('drive', Icons.storage_rounded, loc.switchDrive),
+                ('add', Icons.add_rounded, loc.addDrive),
                 ('status', Icons.dns_outlined, loc.statusTitle),
                 (
                   'dlfolder',
@@ -1339,9 +1335,12 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     };
     final root = _path == '/';
     final parent = p.posix.dirname(_path);
-    final drive = _client.source;
-    final drives = context.watch<AuthController>().availableSources;
-    final canSwitch = drive != null && drives.length > 1;
+    final auth = context.watch<AuthController>();
+    final account = auth.currentAccount;
+    final drive = _client.source == null
+        ? loc.myFiles
+        : auth.sourceLabel(_client.source!);
+    final canSwitch = account != null;
     final picker = canSwitch
         ? Tooltip(
             message: loc.switchDrive,
@@ -1389,6 +1388,11 @@ class _BrowserScreenState extends State<_DriveBrowser> {
           ])
         else if (picker != null)
           picker,
+        if (account != null &&
+            (auth.otherAccounts.isNotEmpty || auth.hasNickname(account)))
+          Text('${auth.connectionName(account)} · ${accountAddress(account)}',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         if (!root || picker == null)
           Row(children: [
             if (!root)
@@ -1398,7 +1402,10 @@ class _BrowserScreenState extends State<_DriveBrowser> {
                 onPressed: _goUp,
               ),
             Expanded(
-                child: Text(root ? loc.myFiles : p.posix.basename(_path),
+                child: Text(
+                    root
+                        ? _client.sourceName ?? loc.myFiles
+                        : p.posix.basename(_path),
                     style: theme.textTheme.headlineLarge,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis)),
@@ -1582,6 +1589,17 @@ class _BrowserScreenState extends State<_DriveBrowser> {
     final canModify = user?.canModify ?? false;
     final has = _selection.count > 0;
     final single = _selection.count == 1;
+    final selected =
+        _client.isOpenCloud ? _selectedResources() : const <FbResource>[];
+    bool permitted(String flag) => selected.every((item) => item.allows(flag));
+    final readable = selected.every((item) => item.canDownload);
+    final canShare = selected.isEmpty ||
+        (single && selected.single.canShareLink) ||
+        (readable && selected.every((item) => !item.isDir));
+    final canDownload = has &&
+        readable &&
+        (selected.length == 1 && !selected.single.isDir ||
+            selected.every((item) => item.davId != null));
     return SafeArea(
       minimum: const EdgeInsets.fromLTRB(8, 6, 8, 10),
       child: Material(
@@ -1592,25 +1610,25 @@ class _BrowserScreenState extends State<_DriveBrowser> {
           mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
             _barAction(Icons.download_outlined, loc.actionDownload,
-                has ? _downloadSelected : null),
+                canDownload ? _downloadSelected : null),
             _barAction(Icons.share_outlined, loc.actionShare,
-                has ? _shareSelected : null),
+                has && canShare ? _shareSelected : null),
             _barAction(Icons.drive_file_rename_outline, loc.actionRename,
-                single && canModify ? _renameSelected : null),
+                single && canModify && permitted('N') ? _renameSelected : null),
             _barAction(
                 Icons.drive_file_move_outlined,
                 loc.actionMove,
-                has && canModify
+                has && canModify && permitted('V')
                     ? () => _moveOrCopySelected(TransferOp.move)
                     : null),
             _barAction(
                 Icons.copy_outlined,
                 loc.actionCopy,
-                has && canModify
+                has && canModify && readable
                     ? () => _moveOrCopySelected(TransferOp.copy)
                     : null),
             _barAction(Icons.delete_outline, loc.actionDelete,
-                has && canModify ? _deleteSelected : null),
+                has && canModify && permitted('D') ? _deleteSelected : null),
           ],
         ),
       ),

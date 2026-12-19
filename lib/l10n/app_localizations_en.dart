@@ -75,7 +75,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionContinue => 'Continue';
 
   @override
-  String get loginTitle => 'Sign in to your FileBrowser Quantum server.';
+  String get loginTitle => 'Sign in to your server.';
+
+  @override
+  String get loginServerTypeLabel => 'Server type';
+
+  @override
+  String get loginServerTypeQuantum => 'Quantum';
+
+  @override
+  String get loginServerTypeOpenCloud => 'OpenCloud';
 
   @override
   String get loginServerUrlLabel => 'Server URL';
@@ -88,6 +97,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginPasswordLabel => 'Password';
+
+  @override
+  String get loginBrowser => 'Sign in with OpenCloud';
+
+  @override
+  String get loginBrowserHint =>
+      'Enter your username and password in your browser. If your server supports email sign-in, you can use your email address.';
+
+  @override
+  String get loginBrowserError =>
+      'Couldn’t sign in with OpenCloud. Check the server address and app registration, or use an app token.';
+
+  @override
+  String get loginUseAppToken => 'Use an app token';
+
+  @override
+  String get loginUseBrowser => 'Use browser sign-in';
+
+  @override
+  String get loginAppTokenLabel => 'App token';
+
+  @override
+  String get loginAppTokenHint =>
+      'In OpenCloud, open Manage account and select App Tokens.';
 
   @override
   String get loginValidationRequired => 'Required';
@@ -120,23 +153,67 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginHidePassword => 'Hide password';
 
   @override
+  String get loginShowAppToken => 'Show app token';
+
+  @override
+  String get loginHideAppToken => 'Hide app token';
+
+  @override
   String get lockTitle => 'Ametsuyu Files is locked';
 
   @override
   String get lockUnlock => 'Unlock';
 
   @override
-  String get lockUseDifferentServer => 'Use a different server';
+  String get lockUseDifferentServer => 'Forget current account';
 
   @override
   String get sourceSelectTitle => 'Choose a drive';
 
   @override
+  String get sourceSelectSpaceTitle => 'Choose a space';
+
+  @override
   String get switchDrive => 'Switch drive';
 
   @override
-  String get noOtherDrives =>
-      'Your server lists no other drives for this account.';
+  String get addDrive => 'Add drive';
+
+  @override
+  String get renameConnection => 'Rename connection';
+
+  @override
+  String get connectionName => 'Connection name';
+
+  @override
+  String get duplicateConnection => 'Choose a different connection name.';
+
+  @override
+  String get connectionRenameFailed =>
+      'Can’t save the connection name. Try again.';
+
+  @override
+  String get driveSignInFailed =>
+      'Can’t open this account. Check your server URL, sign-in details, and drive access.';
+
+  @override
+  String get driveChangeFailed => 'Can’t switch accounts. Try again.';
+
+  @override
+  String get driveActiveTransfers =>
+      'Finish or cancel your transfers before you switch accounts.';
+
+  @override
+  String get driveAlreadySaved =>
+      'You already saved this account. Choose it from Switch drive.';
+
+  @override
+  String get driveUnavailable =>
+      'This drive is no longer available. Use Add drive to check your access.';
+
+  @override
+  String get driveRememberHint =>
+      'Reopen this account and drive when I start the app.';
 
   @override
   String lockWithUser(String username) {
@@ -560,6 +637,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shareDialogExpiresLabel => 'Expires';
+
+  @override
+  String get shareOpenCloudExpiry =>
+      'Links expire at 23:59:59 UTC on the selected date.';
 
   @override
   String get shareDialogExpiryLabel => 'Expiry';

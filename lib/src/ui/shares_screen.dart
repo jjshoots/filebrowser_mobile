@@ -10,12 +10,7 @@ import 'ametsuyu_theme.dart';
 import 'error_display.dart';
 import 'share_dialog.dart';
 
-/// Manage existing share links (`GET /api/shares`): one row per share with its
-/// path, humanized expiry (with an expired flag), a lock icon when password
-/// protected, the copyable public link, and a delete action (with confirm).
-///
-/// Admins see every share; normal users see their own (the server scopes the
-/// list). Reachable from the Status screen.
+/// Displays and manages the public links returned by the connected server.
 class SharesScreen extends StatefulWidget {
   const SharesScreen({super.key, required this.client});
 
@@ -34,6 +29,12 @@ class _SharesScreenState extends State<SharesScreen> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant SharesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.client, widget.client)) _load();
+  }
+
   void _load() {
     _shares = widget.client.listShares();
   }
@@ -42,6 +43,7 @@ class _SharesScreenState extends State<SharesScreen> {
 
   Future<void> _delete(FbShare share) async {
     final loc = AppLocalizations.of(context);
+    final client = widget.client;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -60,13 +62,15 @@ class _SharesScreenState extends State<SharesScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || !identical(client, widget.client)) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await widget.client.deleteShare(share.hash);
-      _reload();
+      await client.deleteShare(share.hash);
+      if (mounted && identical(client, widget.client)) _reload();
     } catch (e) {
-      showErrorSnackBar(messenger, loc.sharesCouldNotDelete('$e'));
+      if (mounted && messenger.mounted && identical(client, widget.client)) {
+        showErrorSnackBar(messenger, loc.sharesCouldNotDelete('$e'));
+      }
     }
   }
 
@@ -137,7 +141,7 @@ class _ShareTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context);
-    final url = publicShareUrl(baseUrl, share.hash);
+    final url = publicShareUrl(baseUrl, share.hash, webUrl: share.webUrl);
     final scheme = Theme.of(context).colorScheme;
     final expired = share.isExpired;
     return ListTile(

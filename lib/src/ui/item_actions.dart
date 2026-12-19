@@ -69,24 +69,32 @@ class ItemActions {
   /// (folders arrive as a server-built zip).
   Future<void> download(BuildContext context, FbResource item) async {
     final loc = AppLocalizations.of(context);
+    final drive = client;
     final choice = await chooseSaveLocation(context);
-    if (choice == null || !context.mounted) return;
+    if (choice == null || !context.mounted || auth.client != drive) return;
     final messenger = ScaffoldMessenger.of(context);
-    final url =
-        client.rawDownloadUri(item.path, algo: item.isDir ? 'zip' : null);
-    final token = await _freshToken();
-    if (token == null) {
-      showErrorSnackBar(messenger, loc.errorSessionExpiredDownload);
-      return;
+    try {
+      final url = item.isDir && drive.isOpenCloud
+          ? drive.archiveUri(p.posix.dirname(item.path), [item])
+          : drive.rawDownloadUri(item.path, algo: item.isDir ? 'zip' : null);
+      final token = await _freshToken();
+      if (!context.mounted || auth.client != drive) return;
+      if (token == null) {
+        showErrorSnackBar(messenger, loc.errorSessionExpiredDownload);
+        return;
+      }
+      await transfers.download(
+        downloadUrl: url,
+        client: drive,
+        filename: item.isDir ? '${item.name}.zip' : item.name,
+        directory: choice.directory,
+      );
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+          SnackBar(content: Text(loc.browserDownloadingItem(item.name))));
+    } catch (error) {
+      if (context.mounted) showErrorSnackBar(messenger, '$error');
     }
-    await transfers.download(
-      downloadUrl: url,
-      token: token,
-      filename: item.isDir ? '${item.name}.zip' : item.name,
-      directory: choice.directory,
-    );
-    messenger.showSnackBar(
-        SnackBar(content: Text(loc.browserDownloadingItem(item.name))));
   }
 
   /// Downloads [item] to the app cache and hands it to a native Android app
@@ -108,7 +116,7 @@ class ItemActions {
     try {
       final path = await transfers.downloadToCache(
         downloadUrl: url,
-        token: token,
+        client: drive,
         filename: item.name,
       );
       if (auth.client != drive) return;
@@ -198,6 +206,10 @@ class ItemActions {
       BuildContext context, List<FbResource> items) async {
     if (items.isEmpty) return;
     final options = shareOptionsFor(items);
+    if (client.isOpenCloud && !options.canShareLink) {
+      if (options.canSendFiles) await shareNative(context, items);
+      return;
+    }
     final method = await showModalBottomSheet<_ShareMethod>(
       context: context,
       builder: (sheetCtx) {
@@ -288,7 +300,7 @@ class ItemActions {
         if (generation != transfers.generation) return;
         files.add(XFile(await transfers.downloadToCache(
           downloadUrl: drive.rawDownloadUri(item.path),
-          token: token,
+          client: drive,
           filename: item.name,
         )));
       }
@@ -433,25 +445,30 @@ class ItemActions {
                   subtitle: item.isDir ? null : Text(formatBytes(item.size)),
                 ),
                 const Divider(height: 1),
-                if (!item.isDir)
+                if (!item.isDir && item.canDownload)
                   _sheetTile(sheetCtx, Icons.open_in_new, loc.actionOpenWith,
                       _ItemAction.openWith),
-                _sheetTile(
-                    sheetCtx,
-                    Icons.download_outlined,
-                    item.isDir ? loc.browserDownloadAsZip : loc.actionDownload,
-                    _ItemAction.download),
-                if (!item.isDir)
+                if (item.canDownload &&
+                    (!client.isOpenCloud || !item.isDir || item.davId != null))
+                  _sheetTile(
+                      sheetCtx,
+                      Icons.download_outlined,
+                      item.isDir
+                          ? loc.browserDownloadAsZip
+                          : loc.actionDownload,
+                      _ItemAction.download),
+                if (!item.isDir && item.canDownload)
                   _sheetTile(sheetCtx, Icons.share_outlined,
                       loc.shareSendCopy(1), _ItemAction.sendCopy),
-                _sheetTile(sheetCtx, Icons.link, loc.browserShareLink,
-                    _ItemAction.shareLink),
-                if (canModify) ...[
+                if (item.canShareLink)
+                  _sheetTile(sheetCtx, Icons.link, loc.browserShareLink,
+                      _ItemAction.shareLink),
+                if (canModify && item.allows('N'))
                   _sheetTile(sheetCtx, Icons.drive_file_rename_outline,
                       loc.actionRename, _ItemAction.rename),
+                if (canModify && item.allows('D'))
                   _sheetTile(sheetCtx, Icons.delete_outline, loc.actionDelete,
                       _ItemAction.delete),
-                ],
                 _sheetTile(sheetCtx, Icons.info_outline, loc.actionDetails,
                     _ItemAction.details),
               ],
@@ -542,11 +559,11 @@ class ItemActionsMenu extends StatelessWidget {
         if (!resource.isDir)
           _menuItem(
               _MenuChoice.openWith, Icons.open_in_new, loc.actionOpenWith),
-        if (actions.canModify) ...[
+        if (actions.canModify && resource.allows('N'))
           _menuItem(_MenuChoice.rename, Icons.drive_file_rename_outline,
               loc.actionRename),
+        if (actions.canModify && resource.allows('D'))
           _menuItem(_MenuChoice.delete, Icons.delete_outline, loc.actionDelete),
-        ],
       ],
     );
   }

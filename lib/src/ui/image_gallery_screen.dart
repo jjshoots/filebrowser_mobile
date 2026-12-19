@@ -5,6 +5,7 @@ import 'package:photo_view/photo_view_gallery.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
+import '../api/media_transport.dart';
 import '../api/models.dart';
 import 'file_details_sheet.dart';
 import 'item_actions.dart';
@@ -96,7 +97,7 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
           AppLocalizations.of(context)
               .galleryTitle(_index + 1, _images.length, current.name),
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 15),
+          style: const TextStyle(fontSize: 15, color: Colors.white),
         ),
         actions: [
           IconButton(
@@ -131,7 +132,7 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
             imageProvider: CachedNetworkImageProvider(
               url.toString(),
               cacheKey: widget.client.previewCacheKey(url),
-              headers: widget.client.authHeaders,
+              headers: PreviewCache.headersFor(widget.client),
             ),
             minScale: PhotoViewComputedScale.contained,
             maxScale: PhotoViewComputedScale.covered * 4,

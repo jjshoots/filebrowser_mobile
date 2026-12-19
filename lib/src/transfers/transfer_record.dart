@@ -1,7 +1,6 @@
 import 'package:background_downloader/background_downloader.dart';
 
-/// Engine-independent state of a transfer, unifying `background_downloader`
-/// tasks and the in-app chunked uploader so the transfers UI renders one list.
+/// State of a transfer in the app or the native downloader.
 enum TransferStatus {
   /// Accepted but not yet moving bytes.
   enqueued,
@@ -47,10 +46,7 @@ TransferStatus transferStatusOf(TaskStatus status) => switch (status) {
 ///
 /// Kept free of widgets so the update -> record mapping and the derived action
 /// flags (pause/resume/cancel/retry, active) are unit-testable; the transfers
-/// screen renders straight from these. The two concrete shapes are
-/// [TaskTransferRecord] (native background tasks) and [ChunkedUploadRecord]
-/// (the in-app chunked uploader); [TransferService] dispatches the actions by
-/// type.
+/// screen renders these records. [TransferService] dispatches actions by type.
 sealed class TransferRecord {
   const TransferRecord();
 
@@ -146,11 +142,39 @@ final class ChunkedUploadRecord extends TransferRecord {
   bool get canPause => status == TransferStatus.running;
 }
 
+/// Snapshot of an OpenCloud download that runs in the app process.
+final class OpenCloudDownloadRecord extends TransferRecord {
+  const OpenCloudDownloadRecord({
+    required this.id,
+    required this.filename,
+    required this.status,
+    required this.progress,
+    required this.expectedFileSize,
+  });
+
+  @override
+  final String id;
+  @override
+  final String filename;
+  @override
+  final TransferStatus status;
+  @override
+  final double progress;
+  @override
+  final int expectedFileSize;
+
+  @override
+  bool get isUpload => false;
+  @override
+  bool get canPause => status == TransferStatus.running;
+}
+
 /// Folds a single [update] into the running [prev] record (or creates the first
 /// one). PURE: status and progress updates arrive separately, so a status event
 /// preserves the last progress and a progress event preserves the last status.
 /// This is the seam the transfers UI and the active-count badge are built on.
-TaskTransferRecord applyTaskUpdate(TaskTransferRecord? prev, TaskUpdate update) {
+TaskTransferRecord applyTaskUpdate(
+    TaskTransferRecord? prev, TaskUpdate update) {
   final task = update.task;
   switch (update) {
     case TaskStatusUpdate(:final status):

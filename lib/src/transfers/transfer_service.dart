@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart'
@@ -12,11 +13,16 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/filebrowser_client.dart';
+import '../api/opencloud_client.dart';
+import '../auth/secure_store.dart';
 import '../data/local_tree.dart';
 import '../data/preferences_store.dart';
 import '../api/models.dart';
 import 'chunked_upload_task.dart';
+import 'opencloud_download_task.dart';
 import 'transfer_record.dart';
+import 'transfer_notifications.dart';
+import 'upload_journal.dart';
 import 'upload_source.dart';
 
 /// Maps a user-chosen public directory path (from the SAF directory picker) to
@@ -37,20 +43,6 @@ String sharedDownloadsSubdir(String absoluteDir) {
   if (idx >= 0) return segs.sublist(idx + 1).join('/');
   return segs.isNotEmpty ? segs.last : '';
 }
-
-/// The size an upload is routed on. [pluginKnowsSize] is false when the
-/// bytes were measured because the provider stated no positive size: the
-/// plugin's single POST re-queries that stated size itself and cannot be
-/// trusted with such a file.
-typedef UploadSize = ({int bytes, bool pluginKnowsSize});
-
-/// Whether an upload of [s] goes to the chunked engine: large files, and any
-/// non-empty file whose size the plugin would get wrong (it would send an
-/// empty body as "complete", or fail). A file that measures 0 bytes takes
-/// the single POST, whose empty body is right for it.
-@visibleForTesting
-bool needsChunkedUpload(UploadSize s) =>
-    s.bytes > defaultUploadChunkSize || (!s.pluginKnowsSize && s.bytes > 0);
 
 /// Headers of a single-POST upload of [bytes] bytes: `Authorization`, the
 /// chunk-mode headers for one chunk of the whole file
@@ -95,27 +87,11 @@ final class UriChunkReader implements ChunkReader {
       _localTree.read(uri, offset: offset, length: length);
 }
 
-/// Track both transfer engines. The badge listens to [activeCount].
+/// Track transfers from the app and the native downloader.
+/// The badge listens to [activeCount].
 /// The transfers screen reads [current] when [changes] signals an update.
 ///
-///  - `background_downloader` tasks — downloads, and uploads at or below
-///    [defaultUploadChunkSize]. These run in a native foreground service and
-///    survive the app being backgrounded or closed, but an upload is a single
-///    POST of the raw bytes and restarts from scratch when interrupted.
-///  - [ChunkedUploadTask]s — uploads above [defaultUploadChunkSize], sent as
-///    sequential offset chunks (quantum's resumable scheme). These can pause/
-///    resume mid-file and retry transient failures by themselves, but run in
-///    the app process, so they need the app alive.
-///
-/// [upload] picks the engine by file size; the actions ([pause], [resume],
-/// [cancel], [retry]) dispatch on the record's concrete type.
-///
-/// Server specifics:
-///  - Download:       GET `/api/resources/download?source=…&file=…` with the
-///                    `Authorization: Bearer` header.
-///  - Upload:         POST `/api/resources?path=…&source=…&override=…` with
-///                    the raw file bytes as the body (binary, not multipart).
-///  - Chunked uploads use the same endpoint. See [FileBrowserClient.uploadChunk].
+/// Quantum downloads use the native downloader. Uploads share one queue.
 class TransferService {
   /// [localTree] reads files of a picked device folder (content URIs); it
   /// defaults to the platform channel and is replaced only in tests.
@@ -128,15 +104,14 @@ class TransferService {
   final PreferencesStore? _prefs;
   String _owner;
 
-  int get generation => _generation;
+  int _suspensions = 0;
+  int get generation => _generation + _suspensions;
 
   static const _group = 'filebrowser';
   // A separate, untracked group for the short-lived open-with cache fetch, so
   // it neither shows up in the transfers list nor is persisted by trackTasks.
   static const _openGroup = 'filebrowser_open';
-  // Sub-directory of the temporary cache holding open-with downloads. Isolating
-  // them in their own dir lets us purge only our files (see [_purgeOpenCache]),
-  // never other plugins' temp data.
+  // Separate open-with copies and OpenCloud partial downloads from plugin data.
   static const _openDir = 'open_with';
 
   final Map<String, TransferRecord> _records = {};
@@ -149,7 +124,14 @@ class TransferService {
   // record leaves the list (clearFinished/purgeAll).
   final Map<String, ChunkedUploadTask> _chunkedTasks = {};
   final Map<String, StreamSubscription<ChunkedUploadRecord>> _chunkedSubs = {};
-  int _chunkedSeq = 0;
+  final _openCloudDownloads = <String, OpenCloudDownloadTask>{};
+  final _openCloudCacheDownloads = <OpenCloudDownloadTask>{};
+  Future<void>? _openCacheCleanup;
+  final _journal = UploadJournal();
+  DriveAccount? _account;
+  TransferNotifications? _notifications;
+  AppLifecycleListener? _lifecycle;
+  final _unwatch = <String, void Function()>{};
   final _uploadQueue = ChunkedUploadQueue();
   int _generation = 0;
 
@@ -169,13 +151,11 @@ class TransferService {
     // Taken first: a folder picked while this method still runs has a newer
     // grant, which the cold-start release below must leave alone.
     final startedAt = DateTime.now();
-    // configureNotification is synchronous and fluent (returns FileDownloader).
-    FileDownloader().configureNotification(
-      running: const TaskNotification('Ametsuyu Files', 'Transfer in progress'),
-      complete: const TaskNotification('Ametsuyu Files', 'Transfer complete'),
-      error: const TaskNotification('Ametsuyu Files', 'Transfer failed'),
-      progressBar: true,
-    );
+    final openCacheCleanup = _openCacheCleanup = _purgeOpenCache();
+    if (Platform.isAndroid) {
+      _notifications = TransferNotifications(onTimeout: suspend);
+      _lifecycle = AppLifecycleListener(onDetach: () => unawaited(suspend()));
+    }
     // Fold every status/progress update into the in-memory record map so the
     // UI sees a single, merged view per task.
     _updatesSub = FileDownloader().updates.listen(_ingest);
@@ -186,14 +166,10 @@ class TransferService {
     // Open-with cache files handed to other apps are never individually
     // deleted (the receiving app may still be reading them). Purge last
     // session's leftovers on startup so they can't accumulate unbounded.
-    await _purgeOpenCache();
-    // Folder grants are never released while the app runs: a queued upload,
-    // a folder between its pick and its first enqueue, or a failed record the
-    // user can still Retry may need one, and none of these is visible to an
-    // in-process idle test. A cold start with an empty upload queue is the one
-    // moment no upload can need a grant (chunked uploads die with the
-    // process), so leftovers of earlier sessions are released here.
-    if ((await FileDownloader().allTasks(group: _group)).isEmpty) {
+    await openCacheCleanup;
+    // A paused upload can still need its persisted folder grant.
+    if ((await FileDownloader().allTasks(group: _group)).isEmpty &&
+        !await _journal.hasEntries) {
       await _releaseFolderGrants(before: startedAt);
     }
   }
@@ -212,15 +188,16 @@ class TransferService {
       final subdir = _sharedTargets.remove(id)!;
       final task = update.task;
       if (task is DownloadTask) {
-        unawaited(_relocateToDownloads(task, subdir));
+        unawaited(_relocateToDownloads(task.filePath(), subdir));
       }
     }
   }
 
-  Future<void> _relocateToDownloads(DownloadTask task, String subdir) async {
+  Future<void> _relocateToDownloads(
+      FutureOr<String> filePath, String subdir) async {
     try {
-      await FileDownloader().moveToSharedStorage(
-        task,
+      await FileDownloader().moveFileToSharedStorage(
+        await filePath,
         SharedStorage.downloads,
         directory: subdir,
       );
@@ -243,6 +220,7 @@ class TransferService {
   void _put(TransferRecord record) {
     final previous = _records[record.id];
     _records[record.id] = record;
+    _notifications?.put(record);
     if ((previous?.isActive ?? false) != record.isActive) {
       _activeCount.value += record.isActive ? 1 : -1;
     }
@@ -274,29 +252,56 @@ class TransferService {
     return rows;
   }
 
-  /// Enqueue a background download of [downloadUrl].
+  /// Enqueue a download of [downloadUrl] from [client].
   ///
-  /// The file is always fetched into the app's own documents dir first. With no
-  /// [directory] it stays there. When [directory] is the chosen public
-  /// save-location (product item 13), the task is registered in [_sharedTargets]
-  /// and, on completion, relocated into the platform's shared "Downloads"
-  /// collection via [FileDownloader.moveToSharedStorage] (see [_ingest]).
-  ///
-  /// Relocating through MediaStore — rather than writing straight to the picked
-  /// absolute path — is what makes this work on Android 11+ scoped storage,
-  /// where direct writes outside the app sandbox are denied and the app holds no
-  /// `WRITE_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE`. The chosen path maps to
-  /// a Downloads sub-directory via [sharedDownloadsSubdir]. (Device-only
-  /// behaviour; not exercised by unit tests.)
+  /// The completed file goes into app storage. When you pass a [directory],
+  /// MediaStore moves the file to the matching [sharedDownloadsSubdir].
   Future<String> download({
+    required FileBrowserClient client,
     required Uri downloadUrl,
-    required String token,
     required String filename,
     String? directory,
   }) async {
+    final name = localDownloadName(filename);
+    if (client.isOpenCloud) {
+      final headers = _openCloudHeaders(client, downloadUrl);
+      final generation = _generation;
+      await _openCacheCleanup;
+      final documents = await getApplicationDocumentsDirectory();
+      final tmp = await getTemporaryDirectory();
+      _checkGeneration(generation);
+      final id = const Uuid().v4();
+      final target = File(p.join(documents.path, name));
+      final subdir = directory == null || directory.isEmpty
+          ? null
+          : sharedDownloadsSubdir(directory);
+      final task = OpenCloudDownloadTask(
+        id: id,
+        url: downloadUrl,
+        target: target,
+        partial: File(p.join(tmp.path, _openDir, '$id.part')),
+        onSessionExpired: client.onSessionExpired,
+        freshHeaders: client is OpenCloudClient && client.oidcUserId != null
+            ? client.freshHeaders
+            : null,
+        onUpdate: (record) {
+          if (generation != _generation) return;
+          if (record.isComplete && subdir != null) {
+            unawaited(_relocateToDownloads(
+                p.join(documents.path, record.filename), subdir));
+          }
+          _put(record);
+        },
+      );
+      _openCloudDownloads[id] = task;
+      _startOpenCloudDownload(task, headers: headers);
+      return id;
+    }
+    final token = client.token;
+    if (token == null) throw StateError('The transfer session ended.');
     final task = DownloadTask(
       url: downloadUrl.toString(),
-      filename: localDownloadName(filename),
+      filename: name,
       baseDirectory: BaseDirectory.applicationDocuments,
       headers: {'Authorization': 'Bearer $token'},
       group: _group,
@@ -318,13 +323,47 @@ class TransferService {
   /// completion and stays out of the tracked transfers list (its own group, no
   /// progress folding). Throws if the download does not complete.
   Future<String> downloadToCache({
+    required FileBrowserClient client,
     required Uri downloadUrl,
-    required String token,
     required String filename,
   }) async {
+    final name = localDownloadName(filename);
+    if (client.isOpenCloud) {
+      final headers = _openCloudHeaders(client, downloadUrl);
+      final generation = _generation;
+      await _openCacheCleanup;
+      final tmp = await getTemporaryDirectory();
+      _checkGeneration(generation);
+      final id = const Uuid().v4();
+      final directory = Directory(p.join(tmp.path, _openDir, id));
+      final task = OpenCloudDownloadTask(
+        id: id,
+        url: downloadUrl,
+        target: File(p.join(directory.path, name)),
+        partial: File(p.join(directory.path, '.$id.part')),
+        onSessionExpired: client.onSessionExpired,
+        freshHeaders: client is OpenCloudClient && client.oidcUserId != null
+            ? client.freshHeaders
+            : null,
+      );
+      _openCloudCacheDownloads.add(task);
+      var handedOff = false;
+      try {
+        final file = await task.start(headers: headers);
+        _checkGeneration(generation);
+        if (file == null) throw StateError('Download failed.');
+        handedOff = true;
+        return file.path;
+      } finally {
+        _openCloudCacheDownloads.remove(task);
+        if (!handedOff) await _deleteCacheDirectory(directory);
+      }
+    }
+    final token = client.token;
+    if (token == null) throw StateError('The transfer session ended.');
     final task = DownloadTask(
       url: downloadUrl.toString(),
-      filename: localDownloadName(filename),
+      filename: name,
       headers: {'Authorization': 'Bearer $token'},
       baseDirectory: BaseDirectory.temporary,
       directory: '$_openDir/${const Uuid().v4()}',
@@ -339,24 +378,65 @@ class TransferService {
     return task.filePath();
   }
 
-  /// Enqueue an upload of [source] to [remotePath] on [client]'s current
-  /// source, picking the engine by size: files above the chunk size go
-  /// through the resumable [ChunkedUploadTask]; smaller ones as a single
-  /// background binary POST (which also keeps running when the app is closed).
-  /// [token] authenticates the single-POST path; the chunked path rides
-  /// [client]'s own token handling.
-  ///
-  /// A content-URI source whose provider states no usable size is measured
-  /// and goes to the chunked engine whatever its size (see
-  /// [needsChunkedUpload]).
-  ///
-  /// Both engines upload in chunk mode, which does not create missing
-  /// folders. The chunked engine creates its parent itself; the single POST
-  /// runs in the plugin's service, so a single-POST upload whose parent
-  /// folder is missing when it runs fails with 500. Callers that upload into
-  /// a folder they are not sure of create it first
-  /// ([FileBrowserClient.ensureDirectories]): a folder upload creates its
-  /// tree or fails the batch; "Upload files" tries once and goes on.
+  Map<String, String> _openCloudHeaders(FileBrowserClient client, Uri url) {
+    if (!client.isOpenCloud ||
+        client.token == null ||
+        !client.acceptsTransferUrl(url.toString(), upload: false)) {
+      throw StateError('This transfer belongs to a different session.');
+    }
+    return Map.of(client.authHeaders);
+  }
+
+  bool _startOpenCloudDownload(OpenCloudDownloadTask task,
+      {Map<String, String>? headers}) {
+    final run = task.start(headers: headers);
+    if (run == null) return false;
+    _put(task.snapshot);
+    unawaited(run);
+    return true;
+  }
+
+  /// Restore records only after the original account has authenticated.
+  Future<void> bindSession(
+      DriveAccount account, FileBrowserClient client, bool remembered) async {
+    _account = remembered && _prefs != null ? account : null;
+    if (_account == null) return;
+    final generation = _generation;
+    final entries = await _journal.read(
+        _owner, account, client is OpenCloudClient ? client.oidcUserId : null);
+    _checkGeneration(generation);
+    for (final entry in entries) {
+      if (_chunkedTasks.containsKey(entry.id)) continue;
+      try {
+        final drive = entry.drive;
+        final FileBrowserClient scoped;
+        if (client.source == drive) {
+          scoped = client;
+        } else if (client is OpenCloudClient) {
+          if (drive == null) throw const FormatException();
+          scoped = client.forSource(drive);
+        } else {
+          scoped = FileBrowserClient(baseUrl: client.baseUrl)
+            ..adoptToken(client.token!);
+          if (drive != null) scoped.setSource(drive);
+        }
+        _attachUpload(
+            client: scoped,
+            source: entry.source,
+            path: entry.path,
+            overwrite: entry.overwrite,
+            entry: entry,
+            restoring: true);
+      } on Object {
+        // A removed Space or invalid checkpoint cannot target another drive.
+        await _journal.remove(entry.id);
+        _checkGeneration(generation);
+      }
+    }
+  }
+
+  /// Save queued work before the first network request. Temporary accounts
+  /// keep their queue in memory until the session ends.
   Future<String> upload({
     required FileBrowserClient client,
     required String remotePath,
@@ -365,120 +445,140 @@ class TransferService {
     bool override = false,
   }) async {
     final generation = _generation;
-    final size = await _sizeOf(source);
+    final suspension = _suspensions;
+    final account = _account;
+    final size = switch (source) {
+      UriUploadSource(:final size?) when size > 0 => size,
+      _ => await _readerFor(source).length(),
+    };
     _checkGeneration(generation);
-    if (needsChunkedUpload(size)) {
-      return _uploadChunked(
-        client: client,
-        remotePath: remotePath,
-        reader: _readerFor(source),
-        override: override,
-      );
+    PendingUpload? entry;
+    if (account != null) {
+      entry = PendingUpload(
+          owner: _owner,
+          total: size,
+          account: account,
+          userId: client is OpenCloudClient ? client.oidcUserId : null,
+          drive: client.source,
+          path: remotePath,
+          source: source,
+          overwrite: override);
+      await _journal.save(entry);
+      _checkGeneration(generation);
     }
-    final task = await _singlePostTask(
-      source,
-      url: client.uploadUri(remotePath, override: override).toString(),
-      token: token,
-      bytes: size.bytes,
-    );
-    _checkGeneration(generation);
-    await FileDownloader().enqueue(task);
-    return task.taskId;
+    return _attachUpload(
+        client: client,
+        source: source,
+        path: remotePath,
+        overwrite: override,
+        queuedSize: size,
+        restoring: suspension != _suspensions,
+        entry: entry);
   }
-
-  /// The size to route on. The provider's stated size is trusted only when
-  /// it is positive; otherwise the file is measured through [LocalTree].
-  Future<UploadSize> _sizeOf(UploadSource source) async => switch (source) {
-        PathUploadSource(:final path) => (
-            bytes: await File(path).length(),
-            pluginKnowsSize: true
-          ),
-        UriUploadSource(:final size?) when size > 0 => (
-            bytes: size,
-            pluginKnowsSize: true
-          ),
-        UriUploadSource(:final uri) => (
-            bytes: await _localTree.size(uri),
-            pluginKnowsSize: false
-          ),
-      };
 
   ChunkReader _readerFor(UploadSource source) => switch (source) {
         PathUploadSource(:final path) => FileChunkReader(path),
         UriUploadSource(:final uri) => UriChunkReader(_localTree, uri),
       };
 
-  /// The single-POST task for [source] of [bytes] bytes. Both arms send the
-  /// raw bytes as the body (binary, not multipart), as File Browser expects,
-  /// as one chunk in chunk mode ([singlePostHeaders]).
-  Future<UploadTask> _singlePostTask(
-    UploadSource source, {
-    required String url,
-    required String token,
-    required int bytes,
-  }) async {
-    switch (source) {
-      case PathUploadSource(:final path):
-        // UploadTask locates the source file via baseDirectory + directory +
-        // filename, so split the absolute path the file picker gave us.
-        final (baseDirectory, directory, filename) =
-            await Task.split(filePath: path);
-        return UploadTask(
-          url: url,
-          filename: filename,
-          directory: directory,
-          baseDirectory: baseDirectory,
-          httpRequestMethod: 'POST',
-          post: 'binary',
-          headers: singlePostHeaders(token: token, bytes: bytes),
-          group: _group,
-          metaData: _owner,
-          updates: Updates.statusAndProgress,
-          retries: 3,
-        );
-      case UriUploadSource(:final uri, :final name):
-        return UriUploadTask(
-          fileUri: uri,
-          filename: name,
-          url: url,
-          httpRequestMethod: 'POST',
-          post: 'binary',
-          headers: singlePostHeaders(
-              token: token, bytes: bytes, contentDispositionName: name),
-          group: _group,
-          metaData: _owner,
-          updates: Updates.statusAndProgress,
-          retries: 3,
-        );
-    }
-  }
-
-  String _uploadChunked({
+  String _attachUpload({
     required FileBrowserClient client,
-    required String remotePath,
-    required ChunkReader reader,
-    required bool override,
+    required UploadSource source,
+    required String path,
+    required bool overwrite,
+    required PendingUpload? entry,
+    bool restoring = false,
+    int queuedSize = -1,
   }) {
-    final id =
-        'chunked-${_chunkedSeq++}-${DateTime.now().microsecondsSinceEpoch}';
+    final id = entry?.id ?? 'chunked-${const Uuid().v4()}';
+    final generation = _generation;
+    final cloud = client is OpenCloudClient ? client.uploadSessions : null;
+    if (entry != null && cloud != null) {
+      final session = entry.session;
+      final saved = entry.tus;
+      if (restoring && saved != null) {
+        cloud.restore(path,
+            session: session,
+            offset: entry.offset,
+            totalSize: entry.total,
+            override: overwrite,
+            checkpoint: saved);
+      }
+      cloud.watch(path, session: session, onCreated: () async {
+        _checkGeneration(generation);
+        entry.tus = cloud.checkpoint(path, session: session);
+        await _journal.save(entry);
+      });
+      _unwatch[id] = () => cloud.unwatch(path, session: session);
+    }
+    // An interrupted Quantum POST may delete the server's temporary file.
+    // Only tus lets us verify a remote offset after process death.
+    // A document provider can replace bytes without changing its timestamp.
+    // Start a new upload on Resume for mutable content URIs.
+    final restartOnResume = client.isOpenCloud && source is UriUploadSource;
+    final offset = cloud == null || restartOnResume ? 0 : entry?.offset ?? 0;
     final task = ChunkedUploadTask(
       client: client,
-      remotePath: remotePath,
-      reader: reader,
+      remotePath: path,
+      reader: _readerFor(source),
       queue: _uploadQueue,
       id: id,
-      override: override,
+      override: overwrite,
+      session: entry?.session,
+      queuedSize: queuedSize,
+      restoredTotal: restoring ? entry?.total ?? queuedSize : null,
+      restoredOffset: offset,
+      restartOnResume: restartOnResume,
+      checkpoint: entry == null
+          ? null
+          : (total, offset, resuming, isCurrent) async {
+              final modified = switch (source) {
+                PathUploadSource(:final path) =>
+                  (await File(path).lastModified()).microsecondsSinceEpoch,
+                UriUploadSource(:final uri) => await _localTree.modified(uri),
+              };
+              _checkGeneration(generation);
+              if (!isCurrent()) return;
+              if (resuming &&
+                  entry.modified != null &&
+                  entry.modified != modified) {
+                throw const FormatException();
+              }
+              entry.modified = modified;
+              _checkGeneration(generation);
+              entry.total = total;
+              entry.offset = offset;
+              entry.tus = cloud?.checkpoint(path, session: entry.session);
+              await _journal.save(entry);
+            },
     );
     _chunkedTasks[id] = task;
-    _chunkedSubs[id] = task.updates.listen(_put);
+    _chunkedSubs[id] = task.updates.listen((record) {
+      if (generation != _generation) return;
+      if (entry != null && !record.isActive) {
+        unawaited(_journal.remove(id).catchError((Object _) {}));
+      }
+      _put(record);
+    });
     _put(task.snapshot);
-    unawaited(task.start());
+    if (!restoring) unawaited(task.start());
     return id;
   }
 
-  /// Pause a running transfer: a pausable download in `background_downloader`,
-  /// or a chunked upload (graceful, resumable pause). Single-POST uploads
-  /// cannot pause — the UI hides the control via [TransferRecord.canPause].
+  /// Home and screen lock leave transfers running. Task removal and Android's
+  /// foreground service time limit park the queue for manual resume.
+  Future<void> suspend() async {
+    _suspensions++;
+    for (final task in _chunkedTasks.values) {
+      task.suspend();
+    }
+    _notifications?.clear();
+    await Future.wait([
+      for (final task in _openCloudDownloads.values) task.pause(),
+    ]);
+  }
+
+  /// Pause a download or a chunked upload.
   Future<bool> pause(TransferRecord record) async {
     switch (record) {
       case TaskTransferRecord(:final task):
@@ -489,6 +589,8 @@ class TransferService {
         if (task == null) return false;
         await task.pause();
         return true;
+      case OpenCloudDownloadRecord():
+        return await _openCloudDownloads[record.id]?.pause() ?? false;
     }
   }
 
@@ -503,6 +605,11 @@ class TransferService {
         if (task == null) return false;
         unawaited(task.resume());
         return true;
+      case OpenCloudDownloadRecord():
+        final task = _openCloudDownloads[record.id];
+        return task != null &&
+            task.snapshot.canResume &&
+            _startOpenCloudDownload(task);
     }
   }
 
@@ -516,6 +623,8 @@ class TransferService {
         if (task == null) return false;
         task.cancel();
         return true;
+      case OpenCloudDownloadRecord():
+        return await _openCloudDownloads[record.id]?.cancel() ?? false;
     }
   }
 
@@ -534,7 +643,8 @@ class TransferService {
     switch (record) {
       case TaskTransferRecord(:final task):
         final token = client.token;
-        if (token == null ||
+        if (client.isOpenCloud ||
+            token == null ||
             task.group != _group ||
             task.metaData != _owner ||
             !client.acceptsTransferUrl(task.url, upload: task is UploadTask)) {
@@ -552,6 +662,14 @@ class TransferService {
       case ChunkedUploadRecord():
         final task = _chunkedTasks[record.id];
         if (task != null) unawaited(task.start());
+        return record.id;
+      case OpenCloudDownloadRecord():
+        final task = _openCloudDownloads[record.id];
+        if (task == null || !task.snapshot.canRetry) {
+          throw StateError('This transfer is unavailable.');
+        }
+        _startOpenCloudDownload(task,
+            headers: _openCloudHeaders(client, task.url));
         return record.id;
     }
   }
@@ -594,22 +712,46 @@ class TransferService {
   void clearFinished() {
     _records.removeWhere((_, r) => !r.isActive);
     _pruneChunked((id) => !_records.containsKey(id));
+    _openCloudDownloads.removeWhere((id, _) => !_records.containsKey(id));
     _emit();
   }
 
   /// Dispose and forget chunked engines whose id matches [gone].
-  void _pruneChunked(bool Function(String id) gone) {
+  void _pruneChunked(bool Function(String id) gone, {bool preserve = false}) {
     final ids = _chunkedTasks.keys.where(gone).toList();
     for (final id in ids) {
       _chunkedSubs.remove(id)?.cancel();
-      _chunkedTasks.remove(id)?.dispose();
+      _unwatch.remove(id)?.call();
+      _chunkedTasks.remove(id)?.dispose(preserve: preserve);
     }
+  }
+
+  /// Leave active and paused transfers on the account that started them.
+  Future<bool> prepareAccountSwitch() async {
+    bool inUse() =>
+        _records.values.any((record) => record.isActive) ||
+        _openCloudCacheDownloads.isNotEmpty;
+    if (inUse()) return false;
+    if (_prefs != null) {
+      await FileDownloader().ready;
+      for (final group in const [_group, _openGroup]) {
+        if ((await FileDownloader().allTasks(group: group)).isNotEmpty) {
+          return false;
+        }
+      }
+    }
+    if (inUse()) return false;
+    await purgeAll();
+    return true;
   }
 
   /// Rotate ownership before cancellation so late callbacks cannot restore old tasks.
   Future<void> purgeAll() async {
     _generation++;
     _owner = const Uuid().v4();
+    _account = null;
+    _notifications?.clear();
+    final cancelDownloads = _cancelOpenCloudDownloads();
     for (final task in _chunkedTasks.values) {
       task.cancel();
     }
@@ -618,7 +760,9 @@ class TransferService {
     _sharedTargets.clear();
     _activeCount.value = 0;
     _emit();
+    await cancelDownloads;
     await _prefs?.setTransferOwner(_owner);
+    if (_prefs != null) await _journal.clear();
     for (final group in const [_group, _openGroup]) {
       await FileDownloader().cancelAll(group: group);
       await FileDownloader().reset(group: group);
@@ -654,13 +798,27 @@ class TransferService {
   /// Delete the open-with cache sub-directory and everything in it.
   Future<void> _purgeOpenCache() => _purgeCacheDirectory(_openDir);
 
+  Future<void> _cancelOpenCloudDownloads() async {
+    final tasks = [..._openCloudDownloads.values, ..._openCloudCacheDownloads];
+    _openCloudDownloads.clear();
+    _openCloudCacheDownloads.clear();
+    await Future.wait(tasks.map((task) => task.cancel()));
+  }
+
   Future<void> _purgeCacheDirectory(String name) async {
     try {
       final tmp = await getTemporaryDirectory();
-      final dir = Directory(p.join(tmp.path, name));
-      if (dir.existsSync()) await dir.delete(recursive: true);
+      await _deleteCacheDirectory(Directory(p.join(tmp.path, name)));
     } catch (_) {
       // Best-effort cleanup; a failure here is not user-visible.
+    }
+  }
+
+  Future<void> _deleteCacheDirectory(Directory dir) async {
+    try {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } on FileSystemException {
+      // Another cleanup may already have removed the directory.
     }
   }
 
@@ -669,8 +827,11 @@ class TransferService {
 
   void dispose() {
     _generation++;
+    unawaited(_cancelOpenCloudDownloads());
     _updatesSub?.cancel();
-    _pruneChunked((_) => true);
+    _lifecycle?.dispose();
+    _notifications?.dispose();
+    _pruneChunked((_) => true, preserve: _account != null);
     _recordsController.close();
     _activeCount.dispose();
     _uploadCompletions.dispose();

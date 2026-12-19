@@ -18,6 +18,7 @@ FbResource searchResource(FbSearchResult hit, {String root = '/'}) =>
       name: hit.name,
       size: 0,
       isDir: hit.isDir,
+      davPermissions: hit.davPermissions,
     );
 
 /// Resolve a search hit relative to the folder you searched.
@@ -144,6 +145,13 @@ class _SearchScreenState extends State<SearchScreen> {
         _loading = false;
         _results =
             hits.map((hit) => searchResource(hit, root: widget.root)).toList();
+        if (widget.client.isOpenCloud) {
+          // Include new files while OpenCloud updates its search index.
+          final paths = _results.map((item) => item.path).toSet();
+          final term = query.toLowerCase();
+          _results.addAll(widget.folderItems.where((item) =>
+              item.lowercaseName.contains(term) && !paths.contains(item.path)));
+        }
       });
     } catch (e) {
       if (!mounted || id != _requestId) return;

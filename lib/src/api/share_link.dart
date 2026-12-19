@@ -1,14 +1,9 @@
 import 'filebrowser_client.dart';
 import 'models.dart';
 
-/// Builds the human-facing public share-page URL: `<baseUrl>/public/share/<hash>`.
-///
-/// Quantum serves the share page at `/public/share/<hash>` (this is the exact
-/// `shareURL` the create-share response advertises). A bare `/share/<hash>` only
-/// 301-redirects there, so the canonical `/public/...` path is used directly —
-/// it's the link a user hands to someone else. Tolerates a trailing slash (or
-/// several) on [baseUrl]. PURE — see `share_link_test.dart`.
-String publicShareUrl(String baseUrl, String hash) {
+/// Returns the validated [webUrl] or builds Quantum's public URL from [hash].
+String publicShareUrl(String baseUrl, String hash, {Uri? webUrl}) {
+  if (webUrl != null) return webUrl.toString();
   final base = FileBrowserClient.normalizeBase(baseUrl);
   return '$base/public/share/${Uri.encodeComponent(hash)}';
 }

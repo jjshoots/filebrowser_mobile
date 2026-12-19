@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
 import 'package:filebrowser_mobile/src/api/health.dart';
-import 'package:filebrowser_mobile/src/api/models.dart';
 import 'package:filebrowser_mobile/src/auth/auth_controller.dart';
 import 'package:filebrowser_mobile/src/data/preferences_store.dart';
 import 'package:filebrowser_mobile/src/ui/health_screen.dart';
@@ -12,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'support/fakes.dart';
 import 'support/l10n.dart';
 import 'support/mock_adapter.dart';
 
@@ -91,18 +89,24 @@ Map<String, Object> _pool() => {
     };
 
 void main() {
-  late FakeAuth auth;
+  late AuthController auth;
   late MockAdapter adapter;
   late FutureOr<ResponseBody> Function() reply;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    auth = FakeAuth(
-      FileBrowserClient(baseUrl: 'https://example.org')
-        ..adoptToken('file-session'),
-      FbUser(username: 'Sam', canCreate: false, canModify: false),
-      await PreferencesStore.create(),
+    final files = MockAdapter((request) =>
+        request.uri.path.endsWith('/auth/login')
+            ? MockAdapter.text('file-session')
+            : MockAdapter.json({'files': {}}));
+    auth = AuthController(
+      prefs: await PreferencesStore.create(),
+      clientFactory: (url) => FileBrowserClient(baseUrl: url, adapter: files),
     );
+    await auth.beginSetup(
+        baseUrl: 'https://example.org', username: 'Sam', password: 'sample');
+    expect(auth.stage, AuthStage.authenticated);
+    addTearDown(auth.dispose);
     reply = () => MockAdapter.json(_snapshot());
     adapter = MockAdapter((_) => reply());
   });

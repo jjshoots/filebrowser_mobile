@@ -1,44 +1,43 @@
-# Contributing
+# Contribution guide
 
-Thanks for helping improve the Filebrowser Quantum Android client.
+Ametsuyu Files connects to FileBrowser Quantum and OpenCloud on Android.
 
 ## Setup
 
-Flutter 3.44.4 / Dart 3.12 (the version CI pins). The `Makefile` prepends
-`$HOME/flutter/bin` to `PATH` when `flutter` isn't already resolvable.
+Use Flutter 3.44.4 with Dart 3.12 to match CI.
+If `flutter` isn't on your `PATH`, the Makefile checks `$HOME/flutter/bin`.
 
 ```bash
 make get       # flutter pub get
 make analyze   # static analysis (must be clean)
 make test      # unit + widget tests (no server needed)
-make ci        # get + analyze + test — mirrors the PR gate
+make ci        # Check dependencies, analysis, app tests, and monitor tests.
 ```
 
 ## Integration tests
 
-`test/integration/quantum_api_test.dart` runs a real `FileBrowserClient`
-against a live Filebrowser Quantum server. They are skip-by-default so plain
-`make test` needs no server.
+Run the integration suites against local test servers. The unit and widget tests in `make test` run without a server.
 
 ```bash
-make serve     # boot the official quantum test server on :8080
-make e2e       # serve + run integration-tagged tests + stop the server
+make e2e FB_TEST_VERSION=1.4.0
+make e2e FB_TEST_VERSION=2.0.2
+make e2e-opencloud
 ```
+
+Each command verifies the server binary, starts the server, runs the tests, and stops the server.
+For OpenCloud 9.1.2, use Linux x86-64 and keep port `19200` and the default OpenCloud service ports available.
 
 ## Pull requests
 
-- Keep `flutter analyze` clean; lints are intentionally strict
-  (`analysis_options.yaml`).
-- Add or update tests for behavior you change. UI logic is widget-tested;
-  API-contract changes belong in the integration suite too.
-- CI runs both a `unit` job and an `integration` job against a real quantum
-  server; both must pass.
+- Resolve all issues from `flutter analyze`. See [analysis options](analysis_options.yaml).
+- Add widget tests for UI changes and integration tests for API changes.
+- Wait for all five checks to pass. CI runs analysis and tests, two Quantum suites, the OpenCloud suite, and an Android ARM64 build.
 - Update `CHANGELOG.md` under the upcoming version's section when your change
   is user-visible.
 
 ## Releases (maintainers)
 
-Bump `version:` in `pubspec.yaml` on `main` and add a matching `## x.y.z`
-section to `CHANGELOG.md`. The release workflow builds a signed APK, tags
-`vx.y.z`, and publishes a GitHub Release with the changelog section as notes.
-Bumping only the build number (after `+`) does not trigger a release.
+In your pull request, increase the version and build number in `pubspec.yaml`. Add a matching `## x.y.z` section to `CHANGELOG.md`.
+After the merge to `main`, the release workflow repeats the checks and signs the tested APK.
+It publishes the APK and checksum under `vx.y.z` with the changelog section as release notes.
+The workflow skips an existing tag, even if you increase the build number after `+`.
