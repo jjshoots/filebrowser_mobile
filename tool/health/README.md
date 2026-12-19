@@ -69,6 +69,16 @@ If verification fails, the app keeps your previous connection.
 
 **Disconnect** removes the connection from that phone. To revoke the token, replace the token file and update each authorized phone in **Monitor settings**.
 
+## Troubleshoot the connection
+
+If the app can't reach the monitor, check the private network and HTTPS certificate.
+Use the final URL because the app refuses redirects.
+If the monitor rejects the token, check that the proxy forwards the `Authorization` header.
+Then open **Monitor settings** and enter the dedicated token again.
+
+For an **Out of date** reading, check the collector schedule and the host clock.
+The collector samples the host every minute and can reuse drive readings for five minutes.
+
 ## Interpret readings
 
 The endpoint accepts a bearer token and returns a version 1 JSON object with `sampledAt`, `host`, and `drives`.
@@ -88,6 +98,16 @@ The phone refreshes every 30 seconds while you use **Health**. Pull to refresh m
   If the current reading is missing or stale, the app shows the drive's runtime at the test.
 - **Unavailable** means the monitor lacks a reading. Standby drives and unsupported attributes can produce missing values.
 - **Endurance used** measures SSD wear when the device reports it. A value of 0% differs from a missing value.
+
+### Temperature ranges
+
+The **Temp** bar spans 0–100 °C. The number shows the actual reading, even outside that range.
+The app uses these ranges to color the bar. Check your hardware specifications for operating limits.
+
+| Sensor | Blue (normal) | Yellow (warm) | Red (hot) |
+| --- | --- | --- | --- |
+| CPU | Under 70 °C | 70–84 °C | 85 °C or higher |
+| System or drive | Under 45 °C | 45–54 °C | 55 °C or higher |
 
 ## Check ZFS pools
 
