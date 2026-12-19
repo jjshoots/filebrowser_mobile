@@ -1,0 +1,30 @@
+// GitHub runners can hit Maven Central rate limits. Use Google's mirror in CI.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def mirrorCentral = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repo ->
+        if (repo.url?.host == 'repo.maven.apache.org') {
+            repo.url = mirror
+        }
+    }
+}
+
+beforeSettings { settings ->
+    mirrorCentral(settings.pluginManagement.repositories)
+    mirrorCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+// Flutter's included build uses the default plugin portal, which redirects
+// Kotlin dependencies to Maven Central. Keep the portal for Gradle plugins.
+settingsEvaluated { settings ->
+    def plugins = settings.pluginManagement.repositories
+    if (plugins.isEmpty()) {
+        plugins.maven { url = mirror }
+        plugins.gradlePluginPortal()
+    }
+}
+
+beforeProject { project ->
+    mirrorCentral(project.buildscript.repositories)
+    mirrorCentral(project.repositories)
+}

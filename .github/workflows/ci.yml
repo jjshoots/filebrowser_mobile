@@ -101,7 +101,10 @@ jobs:
             'platforms;android-36' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
       - run: flutter pub get --enforce-lockfile
       - name: Build ARM64 candidate without release credentials
-        run: flutter build apk --no-pub --release --target-platform android-arm64 --split-debug-info=build/symbols
+        run: |
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle"
+          install -Dm644 tool/ci-maven-central.gradle "$GRADLE_USER_HOME/init.d/central.gradle"
+          flutter build apk --no-pub --release --target-platform android-arm64 --split-debug-info=build/symbols
       - name: Check Android storage permissions
         run: |
           apk=build/app/outputs/flutter-apk/app-release.apk
