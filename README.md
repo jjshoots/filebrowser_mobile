@@ -4,7 +4,7 @@
 
 # Ametsuyu Files
 
-Browse your [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) server on Android.
+Browse [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) and [OpenCloud](https://opencloud.eu/) servers on Android.
 Find a document, stream a video, or send a folder of photos from your phone.
 Preview files in the app and choose what to save on your device.
 
@@ -16,14 +16,14 @@ Preview files in the app and choose what to save on your device.
   <img src="docs/screenshots/browser.png" width="24%" alt="My files in list view with folders, dates, and file sizes">
   <img src="docs/screenshots/gallery.png" width="24%" alt="Photos in a two-column grid with the dark theme">
   <img src="docs/screenshots/selection.png" width="24%" alt="Two selected folders with actions for downloading, sharing, moving, copying, and deleting">
-  <img src="docs/screenshots/connect.png" width="24%" alt="Sign-in form with the optional Remember me setting">
+  <img src="docs/screenshots/connect.png" width="24%" alt="OpenCloud browser sign-in with Remember me and an app token option">
 </p>
 
 The screenshots show sample files in the Flutter app.
 
 ## Install and connect
 
-You need an ARM64 device running Android 7.0 or later and an account on a FileBrowser Quantum server.
+You need an ARM64 device running Android 7.0 or later and a FileBrowser Quantum or OpenCloud account.
 The app uses `net.ametsuyu.files`, so you can keep the community client installed.
 
 > [!IMPORTANT]
@@ -32,11 +32,46 @@ The app uses `net.ametsuyu.files`, so you can keep the community client installe
 > Uninstalling removes saved sign-in details and app preferences.
 
 1. Download and open `Ametsuyu-Files-arm64.apk` on your device.
-2. Open **Ametsuyu Files**. Enter your server's HTTPS address, username, and password.
-3. On a trusted device, select **Remember me** to sign in automatically. Leave it unchecked for a temporary session.
-4. Tap **Continue**. If your account has multiple drives, choose one to browse.
+2. Open **Ametsuyu Files**, choose your server type, and enter the server's HTTPS address. For OpenCloud, omit the Space path.
+3. The app selects **Remember me** by default. On a shared device, clear it for a temporary session.
+4. Sign in to your server.
+   - For **Quantum**, enter your username and password, then tap **Continue**.
+   - For **OpenCloud**, tap **Sign in with OpenCloud**. Check the server address in your browser, sign in, and approve access.
+     If your server accepts email addresses, you can use yours instead of your username.
+   - If your OpenCloud server doesn't support browser sign-in, tap **Use an app token**.
+     Enter your username and a dedicated [OpenCloud app token](https://docs.opencloud.eu/docs/user/admin/app-tokens/), then tap **Continue**.
+5. If your account has multiple drives or Spaces, choose one to browse.
 
-To require an unlock again, open the account menu and choose **Lock**. To remove saved credentials, choose **Sign out & forget**.
+Keep your app token private. If you lose your device, revoke the token in OpenCloud.
+
+### Set up OpenCloud browser sign-in
+
+If you manage an OpenCloud server with its built-in identity provider, [register a public native client](https://docs.opencloud.eu/docs/dev/server/services/idp/information/#custom-clients).
+Use the client ID `AmetsuyuFilesAndroid` and the exact redirect URI `net.ametsuyu.files://signin/opencloud`.
+The app uses the authorization code flow with PKCE and requests `openid`, `profile`, `email`, and `offline_access`.
+Use an HTTPS issuer that matches the server address. The authorization and token endpoints must share the same origin.
+
+Back up `opencloud.yaml` before you edit it. The `idp.clients` list replaces the defaults.
+Merge the Ametsuyu Files entry from the [OpenCloud 9.1.2 example](docs/opencloud-oidc.yaml) with all existing clients, then restart OpenCloud.
+Keep `trusted: false` so users approve access. You don't need a client secret.
+
+### Add another account
+
+1. In **Files**, tap the drive name or open the account menu. Choose **Add drive**.
+2. Select **Quantum** or **OpenCloud** and enter the server address.
+3. To reopen this account after you close the app, keep **Remember me** selected.
+4. [Sign in](#install-and-connect) and choose a drive if prompted.
+
+The [drive picker groups drives by connection](docs/screenshots/drives.png). Each group shows the account and server.
+For example, **OpenCloud 1** and **Quantum 1** can both have a **Photos** drive.
+A checkmark identifies your active drive. If two Spaces in one account share a name, the app shows part of each Space ID.
+
+To name a connection, tap its pencil icon, enter a name such as **Family cloud**, and tap **Rename**.
+The name applies only on this device. The app keeps the groups in the order you added them.
+
+To switch accounts, finish or cancel any active or paused transfers. Switching accounts clears the transfer list.
+To require an unlock for all saved accounts, open the account menu and choose **Lock**.
+To remove only the active account, choose **Sign out & forget**.
 
 ## Work with your files
 
@@ -53,8 +88,8 @@ To require an unlock again, open the account menu and choose **Lock**. To remove
 | Check an upload | Open **Transfers** to view progress or retry a failed transfer. Return to **Files** without losing your place. |
 | Check NAS health | [Connect a private monitor](#set-up-nas-health) to view CPU, RAM, and physical drive readings in **Health**. |
 
-Each drive corresponds to a Quantum source. If you select **Remember me**, the app reopens your last drive after sign-in.
-Switching drives keeps pending transfers on their original drive.
+Each drive corresponds to a Quantum source or an OpenCloud Space. If you select **Remember me**, the app reopens your last drive after sign-in.
+Within one account, switching drives keeps pending transfers on their original drive.
 
 ### Display preferences
 
@@ -62,19 +97,28 @@ The app remembers your layout and sort order. It supports light and dark themes 
 
 ### Transfers and previews
 
-Downloads and small uploads with a known size can continue in the background.
-If you share files from another app, keep Ametsuyu Files open until the upload finishes. Android can revoke temporary file access.
-For files over 10 MiB or files without a reliable size, keep the app running.
-The app uploads two large files at a time. Use **Pause** and **Resume** to continue from the last completed chunk.
+You can switch apps during uploads and downloads. Allow notifications to see combined progress, transfer counts, and speed in one notification.
+If you remove Ametsuyu Files from Recents or Android stops it, pending uploads pause.
+For a remembered account, reopen **Transfers** and tap **Resume** to continue.
+Quantum restarts an interrupted file from the beginning. OpenCloud checks the server for a resumable upload of a cached file.
+For folder files and Android shares, OpenCloud restarts the file because another app can change its contents.
+If Android revokes access to a file or clears a cached copy, select the file again.
+
+The app uploads two files at a time. **Lock** cancels OpenCloud transfers.
+Avoid uploading the same filename to the same folder from multiple devices at once. OpenCloud can accept both writes.
 
 Video playback supports seeking and requires download permission. Your server can count playback as a download.
 You can preview text files up to 1 MiB. For larger files, choose **Open with…**.
 
 ### Server compatibility
 
-The integration suite covers Quantum 1.4.0 and 2.0.2.
+The integration suite covers Quantum 1.4.0 and 2.0.2 and OpenCloud 9.1.2.
+OpenCloud uses Graph for Space discovery, WebDAV for file operations, and tus for resumable uploads.
+The app shows storage usage when the Space reports a finite quota. File actions depend on your permissions.
+OpenCloud links require a password. If you set an expiration date, the link expires at 23:59:59 UTC on that date.
+Use Quantum for server-side SHA-256 checksums.
 If your server rejects a search with HTTP 400, the app searches filenames in the open folder and shows the narrower scope.
-If your token omits modify permission, the app disables rename, move, and delete. Your server controls upload access.
+If your Quantum token omits modify permission, the app disables rename, move, and delete. Your server controls upload access.
 
 ## Set up NAS health
 
@@ -145,12 +189,16 @@ The [CI workflow](.github/workflows/ci.yml) lists the Android platform, build to
 make ci
 make e2e FB_TEST_VERSION=1.4.0
 make e2e FB_TEST_VERSION=2.0.2
+make e2e-opencloud
 flutter run
 ```
 
 `make ci` checks dependencies, analyzes the app, and runs the app and monitor tests.
 Each `make e2e` command verifies the Quantum binary, starts a local server with sample files, runs the integration tests, and stops the server.
 To use a different port, add `FB_TEST_PORT=18080` to the command.
+
+On Linux x86-64, `make e2e-opencloud` verifies the OpenCloud binary and runs tests with a temporary account token and data directory.
+Use a machine with the default OpenCloud service ports and port `19200` available. The tests connect to loopback only.
 
 For performance work, [reproduce the large folder and upload benchmarks](docs/performance.md).
 

@@ -35,6 +35,8 @@ class FileBrowserApp extends StatelessWidget {
         ChangeNotifierProvider<AuthController>(
           create: (ctx) => AuthController(
             prefs: prefs,
+            onSessionReady: ctx.read<TransferService>().bindSession,
+            onSwitch: ctx.read<TransferService>().prepareAccountSwitch,
             onForget: ctx.read<TransferService>().purgeAll,
           )..bootstrap(),
         ),
@@ -50,10 +52,10 @@ class SessionApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final signedIn = context
-        .select((AuthController auth) => auth.stage == AuthStage.authenticated);
+    final session = context.select((AuthController auth) =>
+        (auth.stage == AuthStage.authenticated, auth.currentAccount));
     return MaterialApp(
-      key: ValueKey(signedIn),
+      key: ValueKey(session),
       onGenerateTitle: (ctx) => AppLocalizations.of(ctx).appTitle,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,

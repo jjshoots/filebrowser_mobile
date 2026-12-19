@@ -1,0 +1,39 @@
+# Merge this list with your existing clients in opencloud.yaml.
+# This example preserves the four default clients from OpenCloud 9.1.2.
+idp:
+  clients:
+    - id: web
+      name: OpenCloud Web App
+      trusted: true
+      redirect_uris:
+        - "{{OC_URL}}/"
+        - "{{OC_URL}}/oidc-callback.html"
+        - "{{OC_URL}}/oidc-silent-redirect.html"
+      origins:
+        - "{{OC_URL}}"
+    - id: OpenCloudDesktop
+      name: OpenCloud Desktop Client
+      application_type: native
+      redirect_uris:
+        - http://127.0.0.1
+        - http://localhost
+    - id: OpenCloudAndroid
+      name: OpenCloud Android App
+      application_type: native
+      redirect_uris:
+        - oc://android.opencloud.eu
+      post_logout_redirect_uris:
+        - oc://android.opencloud.eu
+    - id: OpenCloudIOS
+      name: OpenCloud iOS App
+      application_type: native
+      redirect_uris:
+        - oc://ios.opencloud.eu
+      post_logout_redirect_uris:
+        - oc://ios.opencloud.eu
+    - id: AmetsuyuFilesAndroid
+      name: Ametsuyu Files
+      application_type: native
+      trusted: false
+      redirect_uris:
+        - net.ametsuyu.files://signin/opencloud

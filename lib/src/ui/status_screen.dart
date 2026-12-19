@@ -168,9 +168,11 @@ class _StatusScreenState extends State<StatusScreen> {
         title: Text(user?.username.isNotEmpty == true
             ? user!.username
             : loc.statusUnknownUser),
-        subtitle: Text(perms.isEmpty
-            ? loc.statusReadOnly
-            : loc.statusPermissions(perms.join(', '))),
+        subtitle: widget.client.isOpenCloud
+            ? const Text('OpenCloud')
+            : Text(perms.isEmpty
+                ? loc.statusReadOnly
+                : loc.statusPermissions(perms.join(', '))),
       ),
     );
   }
@@ -202,9 +204,11 @@ class _StatusScreenState extends State<StatusScreen> {
           child: ListTile(
             leading: const Icon(Icons.dns_outlined),
             title: Text(caps.name.isEmpty ? loc.appTitle : caps.name),
-            subtitle: Text(caps.signup
-                ? loc.statusSignupEnabled
-                : loc.statusSignupDisabled),
+            subtitle: widget.client.isOpenCloud
+                ? null
+                : Text(caps.signup
+                    ? loc.statusSignupEnabled
+                    : loc.statusSignupDisabled),
           ),
         );
       },

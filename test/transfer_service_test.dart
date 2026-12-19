@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:filebrowser_mobile/src/api/filebrowser_client.dart';
 import 'package:filebrowser_mobile/src/data/local_tree.dart';
-import 'package:filebrowser_mobile/src/transfers/chunked_upload_task.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_record.dart';
 import 'package:filebrowser_mobile/src/transfers/transfer_service.dart';
 import 'package:filebrowser_mobile/src/transfers/upload_source.dart';
@@ -311,17 +310,27 @@ void main() {
       expect(adapter.requests, hasLength(2));
     });
 
-    test('the decision: large, or measured non-empty, goes chunked', () {
-      const big = defaultUploadChunkSize + 1;
-      expect(needsChunkedUpload((bytes: big, pluginKnowsSize: true)), isTrue);
-      expect(needsChunkedUpload((bytes: 5, pluginKnowsSize: true)), isFalse);
-      expect(needsChunkedUpload((bytes: 5, pluginKnowsSize: false)), isTrue);
-    });
-
-    test('a file that measures 0 bytes takes the single-POST route', () {
-      expect(needsChunkedUpload((bytes: 0, pluginKnowsSize: false)), isFalse);
-      expect(needsChunkedUpload((bytes: 0, pluginKnowsSize: true)), isFalse);
-    });
+    for (final size in [0, 5]) {
+      test('Quantum sends $size bytes through the pausable queue', () async {
+        final uri = Uri.parse('content://tree/doc/file');
+        final tree = FakeLocalTree(files: {uri: List.filled(size, 1)});
+        final adapter = MockAdapter((_) => MockAdapter.json({}));
+        final client =
+            FileBrowserClient(baseUrl: 'https://s.example', adapter: adapter)
+              ..setSource('files');
+        final service = TransferService(localTree: tree);
+        addTearDown(service.dispose);
+        final completed =
+            service.records.firstWhere((rs) => rs.single.isComplete);
+        await service.upload(
+            client: client,
+            remotePath: '/file',
+            source: UriUploadSource(uri: uri, name: 'file', size: size),
+            token: 't');
+        expect((await completed).single, isA<ChunkedUploadRecord>());
+        expect(adapter.bodies.single, hasLength(size));
+      });
+    }
   });
 
   group('single-POST in chunk mode', () {

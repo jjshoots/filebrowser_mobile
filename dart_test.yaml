@@ -1,14 +1,14 @@
 # Test runner config.
 #
 # The `integration` tag marks the pure-Dart end-to-end tests in
-# test/integration/ that require a running quantum server (FB_TEST_URL).
+# test/integration/ and test/opencloud/ that require disposable servers.
 #
 # They are SKIPPED by default, so a bare `flutter test` (and the unit CI job)
 # runs them as no-ops — no server, no network. Opt in explicitly with
-#   flutter test --tags integration --run-skipped     (or `make e2e`)
+#   make e2e  or  make e2e-opencloud
 # which selects only the integration tests and runs the skipped ones.
 tags:
   integration:
-    skip: "needs a live quantum server — run: flutter test --tags integration --run-skipped (or make e2e)"
+    skip: "Run make e2e for Quantum or make e2e-opencloud for OpenCloud."
     # Networked, hits a live server — give each test room to breathe.
     timeout: 2x

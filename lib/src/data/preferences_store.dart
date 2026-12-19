@@ -22,6 +22,15 @@ class PreferencesStore {
     await _prefs.setString('transfer_owner', owner);
   }
 
+  bool get needsTransferCleanup =>
+      _prefs.getBool('needs_transfer_cleanup') ?? false;
+
+  Future<void> setNeedsTransferCleanup(bool value) async {
+    if (!await _prefs.setBool('needs_transfer_cleanup', value)) {
+      throw StateError('Could not save the transfer session.');
+    }
+  }
+
   bool get gridView => _prefs.getBool('pref_grid_view') ?? false;
 
   Future<void> setGridView(bool grid) async {

@@ -4,11 +4,15 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_localizations.dart';
 import '../api/filebrowser_client.dart';
 import '../auth/auth_controller.dart';
+import '../auth/secure_store.dart';
 import 'ametsuyu_theme.dart';
+import 'drive_picker.dart';
 
 /// Sign in for one session or remember the account on this device.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.adding = false});
+
+  final bool adding;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -19,8 +23,22 @@ class _LoginScreenState extends State<LoginScreen> {
   final _url = TextEditingController();
   final _user = TextEditingController();
   final _pass = TextEditingController();
+  late ServerType _serverType = _initialType();
+
+  ServerType _initialType() {
+    final current = context.read<AuthController>().serverType;
+    if (!widget.adding) return current;
+    return current == ServerType.quantum
+        ? ServerType.openCloud
+        : ServerType.quantum;
+  }
+
+  bool _adding = false;
+  bool _useToken = false;
+  bool get _browser => _serverType == ServerType.openCloud && !_useToken;
+  DriveChangeError? _driveError;
   bool _obscure = true;
-  bool _rememberMe = false;
+  bool _rememberMe = true;
 
   @override
   void dispose() {
@@ -31,22 +49,111 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
+    final auth = context.read<AuthController>();
+    if (_adding || auth.stage == AuthStage.busy) return;
     if (!_form.currentState!.validate()) return;
-    await context.read<AuthController>().beginSetup(
-          baseUrl: _url.text,
+    if (widget.adding || _browser) {
+      setState(() {
+        _adding = true;
+        _driveError = null;
+      });
+      final route = ModalRoute.of(context);
+      try {
+        bool isOpen() => mounted && route?.isActive == true;
+        final added = _browser
+            ? await auth.signInWithBrowser(
+                baseUrl: _url.text,
+                rememberMe: _rememberMe,
+                isOpen: isOpen,
+                chooseSource: (account, drives) =>
+                    _chooseSource(drives, account),
+              )
+            : await auth.addDrive(
+                baseUrl: _url.text,
+                username: _user.text,
+                password: _pass.text,
+                serverType: _serverType,
+                rememberMe: _rememberMe,
+                isOpen: isOpen,
+                chooseSource: _chooseSource,
+              );
+        if (widget.adding && added && mounted && route?.isCurrent == true) {
+          Navigator.pop(context);
+        }
+      } on DriveChangeError catch (error) {
+        if (mounted) setState(() => _driveError = error);
+      } finally {
+        if (mounted) setState(() => _adding = false);
+      }
+      return;
+    }
+    await auth.beginSetup(
+      baseUrl: _url.text,
+      username: _user.text,
+      password: _pass.text,
+      serverType: _serverType,
+      rememberMe: _rememberMe,
+    );
+  }
+
+  Future<String?> _chooseSource(Map<String, String> drives,
+      [DriveAccount? verified]) {
+    final loc = AppLocalizations.of(context);
+    final account = verified ??
+        (
+          baseUrl: FileBrowserClient.normalizeBase(_url.text),
           username: _user.text,
-          password: _pass.text,
-          rememberMe: _rememberMe,
+          serverType: _serverType
         );
+    return showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(
+              _serverType == ServerType.openCloud
+                  ? loc.sourceSelectSpaceTitle
+                  : loc.sourceSelectTitle,
+              style: Theme.of(sheet).textTheme.titleLarge),
+          Flexible(
+              child: DriveList(
+            account: account,
+            drives: drives.keys.toList(),
+            labelFor: (id) => driveLabel(drives, id),
+            onSelected: (id) => Navigator.pop(sheet, id),
+          )),
+        ]),
+      ),
+    );
+  }
+
+  void _selectServerType(Set<ServerType> selection) {
+    _pass.clear();
+    setState(() {
+      _driveError = null;
+      _serverType = selection.single;
+      _useToken = false;
+      _obscure = true;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final loc = AppLocalizations.of(context);
     final auth = context.watch<AuthController>();
-    final busy = auth.stage == AuthStage.busy;
+    final busy = _adding || auth.stage == AuthStage.busy;
+    final error = _browser && _driveError == DriveChangeError.signIn
+        ? loc.loginBrowserError
+        : _driveError != null
+            ? driveError(loc, _driveError!)
+            : auth.error;
+    final openCloud = _serverType == ServerType.openCloud;
+    final stackOptions = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
+      appBar: widget.adding ? AppBar(title: Text(loc.addDrive)) : null,
       body: SafeArea(
           child: Center(
         child: SingleChildScrollView(
@@ -58,26 +165,57 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const AmetsuyuAvatar(size: 112),
-                  const SizedBox(height: 20),
-                  Text(loc.appTitle,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineLarge),
-                  const SizedBox(height: 6),
-                  Text(loc.loginTitle,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant)),
-                  const SizedBox(height: 32),
+                  if (!widget.adding) ...[
+                    const AmetsuyuAvatar(size: 112),
+                    const SizedBox(height: 20),
+                    Text(loc.appTitle,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineLarge),
+                    const SizedBox(height: 6),
+                    Text(loc.loginTitle,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: colors.onSurfaceVariant)),
+                    const SizedBox(height: 24),
+                  ],
+                  Semantics(
+                    container: true,
+                    explicitChildNodes: true,
+                    label: loc.loginServerTypeLabel,
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ServerType>(
+                        direction:
+                            stackOptions ? Axis.vertical : Axis.horizontal,
+                        expandedInsets: stackOptions ? null : EdgeInsets.zero,
+                        segments: [
+                          ButtonSegment(
+                            value: ServerType.quantum,
+                            label: Text(loc.loginServerTypeQuantum,
+                                textAlign: TextAlign.center),
+                          ),
+                          ButtonSegment(
+                            value: ServerType.openCloud,
+                            label: Text(loc.loginServerTypeOpenCloud,
+                                textAlign: TextAlign.center),
+                          ),
+                        ],
+                        selected: {_serverType},
+                        onSelectionChanged: busy ? null : _selectServerType,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextFormField(
                     controller: _url,
+                    enabled: !busy,
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.dns_outlined),
                       labelText: loc.loginServerUrlLabel,
                       hintText: loc.loginServerUrlHint,
                     ),
-                    textInputAction: TextInputAction.next,
+                    textInputAction:
+                        _browser ? TextInputAction.done : TextInputAction.next,
+                    onFieldSubmitted: _browser ? (_) => _submit() : null,
                     keyboardType: TextInputType.url,
                     autocorrect: false,
                     validator: (v) {
@@ -91,70 +229,127 @@ class _LoginScreenState extends State<LoginScreen> {
                     },
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _user,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.username],
-                    decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.person_outline_rounded),
-                        labelText: loc.loginUsernameLabel),
-                    autocorrect: false,
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? loc.loginValidationRequired
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _pass,
-                    obscureText: _obscure,
-                    autofillHints: const [AutofillHints.password],
-                    onFieldSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.lock_outline_rounded),
-                      labelText: loc.loginPasswordLabel,
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                            _obscure ? Icons.visibility : Icons.visibility_off),
-                        tooltip: _obscure
-                            ? loc.loginShowPassword
-                            : loc.loginHidePassword,
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                      ),
+                  if (_browser)
+                    Text(loc.loginBrowserHint,
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodyMedium
+                            ?.copyWith(color: colors.onSurfaceVariant))
+                  else ...[
+                    TextFormField(
+                      controller: _user,
+                      enabled: !busy,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.person_outline_rounded),
+                          labelText: loc.loginUsernameLabel),
+                      autocorrect: false,
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? loc.loginValidationRequired
+                          : null,
                     ),
-                    validator: (v) => (v == null || v.isEmpty)
-                        ? loc.loginValidationRequired
-                        : null,
-                  ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      key: ValueKey(_serverType),
+                      controller: _pass,
+                      enabled: !busy,
+                      obscureText: _obscure,
+                      autofillHints:
+                          openCloud ? null : const [AutofillHints.password],
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      onFieldSubmitted: (_) => _submit(),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        labelText: openCloud
+                            ? loc.loginAppTokenLabel
+                            : loc.loginPasswordLabel,
+                        suffixIcon: IconButton(
+                          icon: Icon(_obscure
+                              ? Icons.visibility
+                              : Icons.visibility_off),
+                          tooltip: openCloud
+                              ? (_obscure
+                                  ? loc.loginShowAppToken
+                                  : loc.loginHideAppToken)
+                              : (_obscure
+                                  ? loc.loginShowPassword
+                                  : loc.loginHidePassword),
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => _obscure = !_obscure),
+                        ),
+                      ),
+                      validator: (v) => (v == null || v.isEmpty)
+                          ? loc.loginValidationRequired
+                          : null,
+                    ),
+                    if (openCloud)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                          child: Text(
+                            loc.loginAppTokenHint,
+                            style:
+                                Theme.of(context).textTheme.bodySmall!.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                          ),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 8),
                   CheckboxListTile(
                     controlAffinity: ListTileControlAffinity.leading,
                     contentPadding: EdgeInsets.zero,
                     title: Text(loc.loginRemember),
-                    subtitle: Text(loc.loginRememberHint),
+                    subtitle: Text(widget.adding
+                        ? loc.driveRememberHint
+                        : loc.loginRememberHint),
                     value: _rememberMe,
                     onChanged:
                         busy ? null : (v) => setState(() => _rememberMe = v!),
                   ),
                   const SizedBox(height: 12),
-                  if (auth.error != null) ...[
-                    Text(auth.error!,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
+                  if (error != null) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: SelectableText(error,
+                          style: TextStyle(color: colors.error)),
+                    ),
                     const SizedBox(height: 12),
                   ],
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton(
                       onPressed: busy ? null : _submit,
-                      child: busy
+                      child: busy && ModalRoute.isCurrentOf(context) != false
                           ? const SizedBox(
                               height: 20,
                               width: 20,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : Text(loc.loginContinue),
+                          : Text(
+                              _browser ? loc.loginBrowser : loc.loginContinue,
+                              textAlign: TextAlign.center),
                     ),
                   ),
+                  if (openCloud)
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                                _useToken = !_useToken;
+                                _pass.clear();
+                                _obscure = true;
+                                _driveError = null;
+                              }),
+                      child: Text(
+                          _browser ? loc.loginUseAppToken : loc.loginUseBrowser,
+                          textAlign: TextAlign.center),
+                    ),
                 ],
               ),
             ),
@@ -174,7 +369,7 @@ class LockScreen extends StatefulWidget {
 }
 
 class _LockScreenState extends State<LockScreen> {
-  bool _staySignedIn = false;
+  bool _staySignedIn = true;
 
   @override
   Widget build(BuildContext context) {
@@ -247,11 +442,19 @@ class SourceSelectScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
+    final loc = AppLocalizations.of(context);
     return Scaffold(
-      appBar:
-          AppBar(title: Text(AppLocalizations.of(context).sourceSelectTitle)),
+      appBar: AppBar(
+        title: Text(auth.serverType == ServerType.openCloud
+            ? loc.sourceSelectSpaceTitle
+            : loc.sourceSelectTitle),
+      ),
       body: DriveList(
-          drives: auth.availableSources, onSelected: auth.selectSource),
+        account: auth.currentAccount,
+        drives: auth.availableSources,
+        onSelected: auth.selectSource,
+        labelFor: auth.sourceLabel,
+      ),
     );
   }
 }
@@ -261,16 +464,17 @@ class DriveList extends StatelessWidget {
     super.key,
     required this.drives,
     required this.onSelected,
-    this.current,
+    required this.account,
+    this.labelFor,
   });
 
   final List<String> drives;
   final ValueChanged<String> onSelected;
-  final String? current;
+  final DriveAccount? account;
+  final String Function(String)? labelFor;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     return ListView.separated(
       shrinkWrap: true,
       padding: const EdgeInsets.all(16),
@@ -278,20 +482,10 @@ class DriveList extends StatelessWidget {
       separatorBuilder: (_, __) => const SizedBox(height: 6),
       itemBuilder: (_, i) {
         final drive = drives[i];
-        final active = drive == current;
-        return Material(
-          color: active ? colors.primaryContainer : colors.surfaceContainer,
-          borderRadius: BorderRadius.circular(20),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            minTileHeight: 64,
-            leading: const Icon(Icons.storage_rounded),
-            title: Text(drive),
-            selected: active,
-            selectedColor: colors.onPrimaryContainer,
-            trailing: active ? const Icon(Icons.check_rounded) : null,
-            onTap: () => onSelected(drive),
-          ),
+        return DriveTile(
+          account: account,
+          label: labelFor?.call(drive) ?? drive,
+          onTap: () => onSelected(drive),
         );
       },
     );

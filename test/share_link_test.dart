@@ -25,6 +25,19 @@ FbShare _share({
     FbShare(
         hash: hash, path: path, expire: expire, hasPassword: hasPassword);
 
+class _ListedShareClient extends FileBrowserClient {
+  _ListedShareClient(this.share) : super(baseUrl: 'https://demo.example.com');
+
+  final FbShare share;
+  String? revoked;
+
+  @override
+  Future<List<FbShare>> listShares() async => revoked == null ? [share] : [];
+
+  @override
+  Future<void> deleteShare(String hash) async => revoked = hash;
+}
+
 void main() {
   group('publicShareUrl (the user-facing SPA link)', () {
     test('rejects server credentials and encodes a hash as one segment', () {
@@ -190,6 +203,39 @@ void main() {
       await tester.pumpWidget(
           l10nWrap(SharesScreen(client: client(adapter))));
       await tester.pumpAndSettle();
+      expect(find.text('No shared links yet'), findsOneWidget);
+    });
+
+    testWidgets('shows the server URL and revokes by the share key',
+        (tester) async {
+      const webUrl = 'https://demo.example.com/s/example';
+      final share = FbShare(
+        hash: 'graph-revocation-key',
+        path: '/docs/report.pdf',
+        expire: 0,
+        hasPassword: true,
+        webUrl: Uri.parse(webUrl),
+      );
+      final client = _ListedShareClient(share);
+      await tester.pumpWidget(l10nWrap(SharesScreen(client: client)));
+      await tester.pumpAndSettle();
+
+      expect(find.text(webUrl), findsOneWidget);
+      await tester.tap(find.text(share.path));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SelectableText>(find.byType(SelectableText)).data,
+          webUrl);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+
+      expect(client.revoked, share.hash);
       expect(find.text('No shared links yet'), findsOneWidget);
     });
 

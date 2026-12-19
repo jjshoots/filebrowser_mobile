@@ -13,8 +13,19 @@ import 'support/mock_adapter.dart';
 String _b64(Map<String, dynamic> m) =>
     base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
 
-String _makeJwt(int expEpoch) =>
-    '${_b64({'alg': 'HS256'})}.${_b64({'exp': expEpoch, 'user': {'username': 'u', 'perm': {'create': true, 'modify': true}}})}.sig';
+String _makeJwt(int expEpoch) => '${_b64({'alg': 'HS256'})}.${_b64({
+          'exp': expEpoch,
+          'user': {
+            'username': 'u',
+            'perm': {'create': true, 'modify': true}
+          }
+        })}.sig';
+
+class _OpenCloudStub extends FileBrowserClient {
+  _OpenCloudStub({required super.baseUrl, super.adapter});
+  @override
+  bool get isOpenCloud => true;
+}
 
 void main() {
   final item = FbResource(
@@ -25,21 +36,29 @@ void main() {
   );
 
   (FileBrowserClient, MockAdapter) makeClient(
-    ResponseBody Function(RequestOptions) handler,
-  ) {
+      ResponseBody Function(RequestOptions) handler,
+      {bool openCloud = false}) {
     final adapter = MockAdapter(handler);
-    final client = FileBrowserClient(baseUrl: 'https://demo.example.com', adapter: adapter)
-      ..adoptToken(_makeJwt(DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
+    final build = openCloud ? _OpenCloudStub.new : FileBrowserClient.new;
+    final client = build(baseUrl: 'https://demo.example.com', adapter: adapter)
+      ..adoptToken(
+          _makeJwt(DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
     return (client, adapter);
   }
 
   // Pumps a button that opens the create-share dialog for [item].
-  Future<void> pumpHost(WidgetTester tester, FileBrowserClient client) async {
+  Future<void> pumpHost(
+    WidgetTester tester,
+    FileBrowserClient client,
+  ) async {
     await tester.pumpWidget(l10nWrap(Scaffold(
       body: Builder(
         builder: (context) => ElevatedButton(
-          onPressed: () =>
-              showCreateShareDialog(context, client: client, item: item),
+          onPressed: () => showCreateShareDialog(
+            context,
+            client: client,
+            item: item,
+          ),
           child: const Text('open'),
         ),
       ),
@@ -94,5 +113,44 @@ void main() {
     expect(sentBody!['unit'], '');
     // Result dialog shows the public link.
     expect(find.textContaining('/share/abc'), findsOneWidget);
+  });
+
+  testWidgets('shows the OpenCloud cutoff and allows clearing the date',
+      (tester) async {
+    final (client, adapter) =
+        makeClient((_) => MockAdapter.json({}), openCloud: true);
+    await pumpHost(tester, client);
+    expect(find.textContaining('23:59:59 UTC'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Never'), findsNothing);
+    await tester.tap(find.byIcon(Icons.clear));
+    await tester.pumpAndSettle();
+    expect(find.text('Never'), findsOneWidget);
+    expect(adapter.requests, isEmpty);
+  });
+
+  testWidgets('requires a password when the server policy requires one',
+      (tester) async {
+    final (client, adapter) = makeClient(
+        (_) =>
+            MockAdapter.json({'hash': 'abc', 'path': item.path, 'expire': 0}),
+        openCloud: true);
+    await pumpHost(tester, client);
+
+    expect(find.text('Password'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '  ');
+    await tester.tap(find.text('Create link'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Required'), findsOneWidget);
+    expect(adapter.requests, isEmpty);
+
+    await tester.enterText(find.byType(TextField), 'fixture');
+    await tester.tap(find.text('Create link'));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.single.method, 'POST');
   });
 }

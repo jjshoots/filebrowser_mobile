@@ -55,6 +55,34 @@ void main() {
         http.get(proxy.url), throwsA(isA<http.ClientException>()));
   });
 
+  test('video seeks use the current OpenCloud access token', () async {
+    var n = 0;
+    final proxy = await VideoStream.open(url, headers,
+        freshHeaders: () async => {'Authorization': 'Bearer ${++n}'},
+        client: MockClient((request) async {
+          expect(request.headers['authorization'], 'Bearer $n');
+          return http.Response('x', 200);
+        }));
+    addTearDown(proxy.close);
+    for (var i = 0; i < 2; i++) {
+      expect((await http.get(proxy.url)).statusCode, 200);
+    }
+    expect(n, 2);
+  });
+
+  test('a rejected video request expires the session without leaking the error',
+      () async {
+    var expired = 0;
+    final proxy = await VideoStream.open(url, headers,
+        onSessionExpired: () => expired++,
+        client: MockClient((_) async => http.Response('private', 401)));
+    addTearDown(proxy.close);
+    final response = await http.get(proxy.url);
+    expect(response.statusCode, 502);
+    expect(response.body, isEmpty);
+    expect(expired, 1);
+  });
+
   test('video playback rejects redirects without exposing the target',
       () async {
     final proxy = await VideoStream.open(url, headers,

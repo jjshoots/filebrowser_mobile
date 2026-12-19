@@ -12,8 +12,7 @@ import '../api/filebrowser_client.dart';
 import 'transfer_record.dart';
 
 /// Chunk size for chunked uploads, matching the server-side default
-/// (`userDefaults.fileLoading.uploadChunkSizeMb` = 10). Files at or below this
-/// size go out as a single background POST instead (see [TransferService]).
+/// (`userDefaults.fileLoading.uploadChunkSizeMb` = 10).
 const int defaultUploadChunkSize = 10 * 1024 * 1024;
 
 /// Where a [ChunkedUploadTask] reads its bytes: a local file or a content URI.
@@ -121,6 +120,12 @@ class ChunkedUploadTask {
     required ChunkReader reader,
     required String id,
     this.queue,
+    String? session,
+    this.checkpoint,
+    int? restoredTotal,
+    int queuedSize = -1,
+    this.restartOnResume = false,
+    int restoredOffset = 0,
     this.override = false,
     this.chunkSize = defaultUploadChunkSize,
     this.maxAttempts = 5,
@@ -128,6 +133,12 @@ class ChunkedUploadTask {
   })  : _client = client,
         _reader = reader,
         _id = id,
+        _session = session ?? const Uuid().v4(),
+        _status = restoredTotal == null
+            ? TransferStatus.enqueued
+            : TransferStatus.paused,
+        _total = restoredTotal ?? queuedSize,
+        _committed = restoredOffset,
         assert(chunkSize > 0),
         assert(maxAttempts > 0);
 
@@ -137,6 +148,7 @@ class ChunkedUploadTask {
   final ChunkedUploadQueue? queue;
   final bool override;
   final int chunkSize;
+  final bool restartOnResume;
 
   /// Total tries per upload (first attempt + automatic restarts).
   final int maxAttempts;
@@ -145,13 +157,16 @@ class ChunkedUploadTask {
   final Duration retryBaseDelay;
 
   final String _id;
-  late final _session = const Uuid().v4();
+  final String _session;
+  final Future<void> Function(
+          int total, int offset, bool resuming, bool Function() isCurrent)?
+      checkpoint;
 
   final _controller = StreamController<ChunkedUploadRecord>.broadcast();
 
-  TransferStatus _status = TransferStatus.enqueued;
-  int _total = -1;
-  int _committed = 0;
+  TransferStatus _status;
+  int _total;
+  int _committed;
   int _attempts = 0;
   CancelToken? _inflight;
   bool _pauseRequested = false;
@@ -190,6 +205,7 @@ class ChunkedUploadTask {
       _committed = 0;
       _attempts = 0;
     }
+    var restart = resuming && restartOnResume;
     final slots = queue;
     do {
       if (slots != null) {
@@ -204,11 +220,29 @@ class ChunkedUploadTask {
         if (!_live(gen)) return;
         _waiter = null;
         _status = TransferStatus.running;
-        if (!resuming && _attempts == 0) {
+        if (restart) {
+          restart = false;
+          try {
+            await _client.discardUpload(remotePath, session: _session);
+          } catch (_) {
+            if (_live(gen)) _settle(TransferStatus.failed);
+            return;
+          }
+          if (!_live(gen)) return;
+          _committed = 0;
+        }
+        if ((!resuming && _attempts == 0) || _total < 0 || checkpoint != null) {
           // Measure after the queue wait, including on a manual retry.
           final int total;
           try {
             total = await _reader.length();
+            if (!_live(gen)) return;
+            if (resuming && _total >= 0 && total != _total) {
+              _settle(TransferStatus.failed);
+              return;
+            }
+            await checkpoint?.call(
+                total, _committed, resuming, () => _live(gen));
           } catch (_) {
             if (_live(gen)) _settle(TransferStatus.failed);
             return;
@@ -251,27 +285,40 @@ class ChunkedUploadTask {
     if (_live(gen) && _pauseRequested) _inflight?.cancel();
   }
 
+  /// Stop queued work and retries when Android removes the task.
+  void suspend() {
+    if (!_status.isActive || _status == TransferStatus.paused) return;
+    if (_client.isOpenCloud) {
+      // Mark the session for a HEAD check before canceling an in-flight PATCH.
+      unawaited(_client
+          .pauseUpload(remotePath, session: _session)
+          .catchError((Object _) {}));
+    } else {
+      _committed = 0;
+    }
+    _interrupt();
+    _pause();
+  }
+
   /// Cancel a waiting or running upload and invalidate any pending work.
   void cancel() {
     if (!_status.isActive) return;
+    _interrupt();
+    _settle(TransferStatus.canceled);
+  }
+
+  void _interrupt() {
     ++_generation;
     final waiter = _waiter;
     _waiter = null;
     if (waiter != null && !waiter.isCompleted) waiter.complete(false);
     _inflight?.cancel();
-    _settle(TransferStatus.canceled);
   }
 
   Future<void> _run(int gen) async {
-    // A 0-byte file still needs one (empty) chunk in this run, or nothing
-    // would be created on the server while the record says complete.
-    var sentAny = false;
     while (_status == TransferStatus.running) {
       if (_haltIfRequested()) return;
-      if (_committed >= _total && (_total > 0 || sentAny)) {
-        _settle(TransferStatus.complete);
-        return;
-      }
+      // Send an empty chunk to create a zero-byte file.
       final length = math.min(chunkSize, _total - _committed);
       final bytes = await _readChunk(gen, length);
       if (bytes == null) return;
@@ -301,7 +348,12 @@ class ChunkedUploadTask {
         );
         if (!_live(gen)) return;
         _committed += bytes.length;
-        sentAny = true;
+        if (_committed == _total) {
+          _settle(TransferStatus.complete);
+          return;
+        }
+        await checkpoint?.call(_total, _committed, true, () => _live(gen));
+        if (!_live(gen)) return;
         _emit(_progress());
       } on DioException catch (e) {
         if (!_live(gen)) return;
@@ -364,10 +416,10 @@ class ChunkedUploadTask {
       _settle(TransferStatus.failed);
       return;
     }
-    // The server can discard a partial upload after a transport failure.
-    _status = TransferStatus.retrying;
+    // Both clients can discard the partial upload after a transport failure.
     _committed = 0;
-    _emit(0);
+    _status = TransferStatus.retrying;
+    _emit(_progress());
   }
 
   void _pause() {
@@ -376,22 +428,30 @@ class ChunkedUploadTask {
   }
 
   void _settle(TransferStatus status) {
+    if (_client.isOpenCloud && status != TransferStatus.complete) {
+      unawaited(_client
+          .discardUpload(remotePath, session: _session)
+          .catchError((Object _) {}));
+    }
     _status = status;
     _emit(status == TransferStatus.complete ? 1.0 : _progress());
   }
 
-  double _progress() =>
-      _total <= 0 ? 0 : (_committed / _total).clamp(0.0, 1.0);
+  double _progress() => _total <= 0 ? 0 : (_committed / _total).clamp(0.0, 1.0);
 
   double _lastEmitted = -1;
+  final _sinceUpdate = Stopwatch()..start();
 
-  /// Intra-chunk progress arrives per network write; forward at most every
-  /// 1% so the UI stream isn't flooded.
+  /// Keep the speed display current even when a percent takes minutes.
   void _emitThrottled(double progress) {
-    if (progress - _lastEmitted >= 0.01) _emit(progress);
+    if (progress - _lastEmitted >= 0.01 ||
+        _sinceUpdate.elapsedMilliseconds >= 400) {
+      _emit(progress);
+    }
   }
 
   void _emit(double progress) {
+    _sinceUpdate.reset();
     _lastEmitted = progress;
     if (!_controller.isClosed) _controller.add(_snapshot(progress));
   }
@@ -404,8 +464,12 @@ class ChunkedUploadTask {
         expectedFileSize: _total,
       );
 
-  void dispose() {
-    cancel();
+  void dispose({bool preserve = false}) {
+    if (preserve) {
+      suspend();
+    } else {
+      cancel();
+    }
     _controller.close();
   }
 }

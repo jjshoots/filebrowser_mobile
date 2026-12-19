@@ -486,19 +486,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('automatic sign-in needs consent on setup and on existing locks',
+  testWidgets('sign-in persists by default and allows a temporary session',
       (tester) async {
     for (final home in [const LoginScreen(), const LockScreen()]) {
       await tester.pumpWidget(const SizedBox());
       await openApp(tester, home: home);
       final checkbox = find.byType(Checkbox);
       expect(checkbox, findsOneWidget);
-      expect(tester.widget<Checkbox>(checkbox).value, isFalse);
+      expect(tester.widget<Checkbox>(checkbox).value, isTrue);
       final label = home is LoginScreen ? 'Remember me' : 'Stay signed in';
       await tester.ensureVisible(find.text(label));
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
-      expect(tester.widget<Checkbox>(checkbox).value, isTrue);
+      expect(tester.widget<Checkbox>(checkbox).value, isFalse);
     }
   });
 

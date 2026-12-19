@@ -132,7 +132,7 @@ class _FileDetailsSheetState extends State<FileDetailsSheet> {
             ),
             if (typeLabel.isNotEmpty)
               _DetailRow(label: loc.fileDetailsType, value: typeLabel),
-            if (!r.isDir) ...[
+            if (!r.isDir && !widget.client.isOpenCloud) ...[
               const Divider(height: 28),
               _checksumSection(),
             ],

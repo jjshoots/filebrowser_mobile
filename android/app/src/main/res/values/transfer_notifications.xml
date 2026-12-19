@@ -1,0 +1,14 @@
+<resources>
+    <string name="transfer_notification_channel">File transfers</string>
+    <string name="transfer_notification_title">%1$s · %2$s</string>
+    <string name="transfer_notification_status">%1$s · %2$s/s</string>
+    <string name="transfer_notification_unknown_progress">Progress unknown</string>
+    <plurals name="transfer_notification_uploads">
+        <item quantity="one">%d upload</item>
+        <item quantity="other">%d uploads</item>
+    </plurals>
+    <plurals name="transfer_notification_downloads">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+</resources>

@@ -104,6 +104,7 @@ class _HealthScreenState extends State<HealthScreen>
   Future<void> _configure() async {
     if (_busy || _editing) return;
     final auth = context.read<AuthController>();
+    final account = auth.currentAccount;
     _timer?.cancel();
     _editing = true;
     final result = await showDialog<_MonitorEdit>(
@@ -114,7 +115,7 @@ class _HealthScreenState extends State<HealthScreen>
         client: _client,
       ),
     );
-    if (!mounted) return;
+    if (!mounted || account != auth.currentAccount) return;
     _editing = false;
     if (result != null) {
       setState(() => _busy = true);

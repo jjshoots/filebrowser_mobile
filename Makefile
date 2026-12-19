@@ -8,6 +8,7 @@
 #   make ci       Check the app and the optional NAS monitor.
 #   make serve    boot the official quantum test server on :8080
 #   make e2e      serve + run the integration-tagged tests against it
+#   make e2e-opencloud  Run the OpenCloud tests on a disposable server.
 #   make clean    flutter clean + drop the test-server work dir
 
 SHELL := /bin/sh
@@ -20,7 +21,7 @@ FB_TEST_PORT ?= 8080
 override FB_TEST_URL := http://127.0.0.1:$(FB_TEST_PORT)
 export FB_TEST_PORT
 
-.PHONY: get analyze test ci serve e2e clean
+.PHONY: get analyze test ci serve e2e e2e-opencloud clean
 
 get:
 	$(FLUTTER) pub get --enforce-lockfile
@@ -56,6 +57,10 @@ e2e: get
 	  sleep 1; \
 	done; \
 	FB_TEST_URL="$(FB_TEST_URL)" $(FLUTTER) test --no-pub --tags integration --run-skipped -j 1 test/integration
+
+# Requires Linux x86-64 and the default OpenCloud service ports.
+e2e-opencloud: get
+	./tool/test-opencloud.sh
 
 clean:
 	$(FLUTTER) clean

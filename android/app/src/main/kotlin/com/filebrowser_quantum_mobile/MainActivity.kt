@@ -98,10 +98,16 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        TransferNotificationService.unregister(this)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         // super registers the generated plugins; skipping it loses them all.
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        TransferNotificationService.register(this, messenger)
         LocalTreeChannel.register(messenger, this)
         incoming = MethodChannel(messenger, "filebrowser_mobile/incoming",
             StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()).apply {

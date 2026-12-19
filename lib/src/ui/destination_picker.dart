@@ -30,6 +30,8 @@ class DestinationPicker extends StatefulWidget {
     this.confirmLabel,
     this.initialPath = '/',
     this.canCreate = true,
+    this.needsFiles = true,
+    this.needsFolders = false,
     this.movingPaths = const <String>{},
   });
 
@@ -46,6 +48,8 @@ class DestinationPicker extends StatefulWidget {
   /// Whether to surface the 'New folder' action (gated on the user's create
   /// permission by the caller).
   final bool canCreate;
+  final bool needsFiles;
+  final bool needsFolders;
 
   /// Source folder paths of an in-flight *move* (empty for copy). Used to block
   /// self/descendant destinations.
@@ -57,13 +61,20 @@ class DestinationPicker extends StatefulWidget {
 
 class _DestinationPickerState extends State<DestinationPicker> {
   late String _path;
-  late Future<({List<FbResource> folders, int fileCount})> _listing;
+  late Future<({List<FbResource> folders, int fileCount, FbResource parent})>
+      _listing;
 
-  Future<({List<FbResource> folders, int fileCount})> _load(String path) async {
-    final all = (await widget.client.listDirectory(path)).items;
+  Future<({List<FbResource> folders, int fileCount, FbResource parent})> _load(
+      String path) async {
+    final parent = await widget.client.listDirectory(path);
+    final all = parent.items;
     final folders = all.where((item) => item.isDir).toList()
       ..sort((a, b) => a.compareName(b));
-    return (folders: folders, fileCount: all.length - folders.length);
+    return (
+      folders: folders,
+      fileCount: all.length - folders.length,
+      parent: parent
+    );
   }
 
   @override
@@ -141,7 +152,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Breadcrumbs(
                 path: _path,
-                rootLabel: widget.client.source,
+                rootLabel: widget.client.sourceName,
                 onTap: _open,
               ),
             ),
@@ -158,7 +169,7 @@ class _DestinationPickerState extends State<DestinationPicker> {
             return CopyableErrorView(
                 message: snap.error.toString(), onRetry: () => _open(_path));
           }
-          final (:folders, :fileCount) = snap.requireData;
+          final (:folders, :fileCount, parent: _) = snap.requireData;
           if (folders.isEmpty) {
             return ListView(
               children: [
@@ -192,28 +203,45 @@ class _DestinationPickerState extends State<DestinationPicker> {
           );
         },
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              if (widget.canCreate)
-                OutlinedButton.icon(
-                  onPressed: _newFolder,
-                  icon: const Icon(Icons.create_new_folder_outlined),
-                  label: Text(loc.browserNewFolder),
-                ),
-              const Spacer(),
-              FilledButton.icon(
-                onPressed: canSelectHere
-                    ? () => Navigator.of(context).pop(_path)
-                    : null,
-                icon: const Icon(Icons.check),
-                label: Text(widget.confirmLabel ?? loc.browserMoveHere),
+      bottomNavigationBar: FutureBuilder(
+        future: _listing,
+        builder: (context, snap) {
+          final parent = snap.connectionState == ConnectionState.done
+              ? snap.data?.parent
+              : null;
+          final canWrite = !widget.client.isOpenCloud ||
+              (parent != null &&
+                  (!widget.needsFiles || parent.allows('C')) &&
+                  (!widget.needsFolders || parent.allows('K')));
+          final canCreate =
+              !widget.client.isOpenCloud || (parent?.allows('K') ?? false);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                runAlignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (widget.canCreate && canCreate)
+                    OutlinedButton.icon(
+                      onPressed: _newFolder,
+                      icon: const Icon(Icons.create_new_folder_outlined),
+                      label: Text(loc.browserNewFolder),
+                    ),
+                  FilledButton.icon(
+                    onPressed: canSelectHere && canWrite
+                        ? () => Navigator.of(context).pop(_path)
+                        : null,
+                    icon: const Icon(Icons.check),
+                    label: Text(widget.confirmLabel ?? loc.browserMoveHere),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
