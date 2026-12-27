@@ -58,7 +58,12 @@ void main() {
       'Content-Type: application/octet-stream',
       'Content-Length: ${body.length}',
       if (chunkMode)
-        ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: body.length)
+        ...FileBrowserClient.chunkModeHeaders(
+                offset: 0,
+                totalSize: body.length,
+                // One stable session per path, the way a real retry reuses it.
+                sessionId:
+                    'atomic-${path.hashCode.toUnsigned(32).toRadixString(16)}')
             .entries
             .map((e) => '${e.key}: ${e.value}'),
       'Connection: close',

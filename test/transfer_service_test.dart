@@ -122,18 +122,23 @@ void main() {
 
   group('single-POST in chunk mode', () {
     test('singlePostHeaders: auth + one chunk of the whole file', () {
-      expect(singlePostHeaders(token: 't', bytes: 42), {
+      expect(singlePostHeaders(token: 't', bytes: 42, sessionId: 's1'), {
         'Authorization': 'Bearer t',
-        ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 42),
+        ...FileBrowserClient.chunkModeHeaders(
+            offset: 0, totalSize: 42, sessionId: 's1'),
       });
     });
 
     test('singlePostHeaders: the URI arm adds Content-Disposition', () {
       final h = singlePostHeaders(
-          token: 't', bytes: 0, contentDispositionName: 'a b.jpg');
+          token: 't',
+          bytes: 0,
+          sessionId: 's1',
+          contentDispositionName: 'a b.jpg');
       expect(h['Content-Disposition'], 'attachment; filename="a%20b.jpg"');
       expect(h['X-File-Total-Size'], '0');
       expect(h['X-File-Chunk-Offset'], '0');
+      expect(h['X-File-Upload-Session'], 's1');
     });
   });
 
@@ -148,7 +153,7 @@ void main() {
         baseDirectory: BaseDirectory.root,
         directory: dir.path,
         filename: 'a.bin',
-        headers: singlePostHeaders(token: 'old', bytes: 3),
+        headers: singlePostHeaders(token: 'old', bytes: 3, sessionId: 'keep-sess'),
       );
       await file.writeAsBytes(List.filled(9, 1)); // changed since enqueue
 
@@ -156,6 +161,7 @@ void main() {
 
       expect(task.headers['X-File-Total-Size'], '9');
       expect(task.headers['X-File-Chunk-Offset'], '0');
+      expect(task.headers['X-File-Upload-Session'], 'keep-sess');
       expect(task.headers['Authorization'], 'Bearer new');
     });
 
@@ -168,7 +174,10 @@ void main() {
         filename: 'a.jpg',
         url: 'https://s.example/api/resources',
         headers: singlePostHeaders(
-            token: 'old', bytes: 4, contentDispositionName: 'a.jpg'),
+            token: 'old',
+            bytes: 4,
+            sessionId: 's4',
+            contentDispositionName: 'a.jpg'),
       );
       tree.files[uri] = Uint8List.fromList(List.filled(11, 2));
 
@@ -189,7 +198,7 @@ void main() {
         fileUri: uri,
         filename: 'gone.jpg',
         url: 'https://s.example/api/resources',
-        headers: singlePostHeaders(token: 'old', bytes: 4),
+        headers: singlePostHeaders(token: 'old', bytes: 4, sessionId: 's4'),
       );
       final before = Map.of(task.headers);
       final record = TaskTransferRecord(

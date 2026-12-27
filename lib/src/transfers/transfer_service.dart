@@ -55,14 +55,20 @@ bool needsChunkedUpload(UploadSize s) =>
 /// when all [bytes] arrived. A plain POST writes straight to the target, so a
 /// cut upload leaves a partial file there — or destroys the file it was
 /// overwriting — and a re-run without override is then refused.
+///
+/// [sessionId] names the upload session (`X-File-Upload-Session`): quantum
+/// v2.0.0+ refuses a chunk-mode POST without it (400), so a retry must reuse
+/// the id its first attempt used rather than mint a new one.
 Map<String, String> singlePostHeaders({
   required String token,
   required int bytes,
+  required String sessionId,
   String? contentDispositionName,
 }) =>
     {
       'Authorization': 'Bearer $token',
-      ...FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: bytes),
+      ...FileBrowserClient.chunkModeHeaders(
+          offset: 0, totalSize: bytes, sessionId: sessionId),
       // Without this the plugin sends its packed "name + content URI"
       // filename in the header.
       if (contentDispositionName != null)
@@ -108,7 +114,9 @@ final class UriChunkReader implements ChunkReader {
 ///  - Upload:         POST `/api/resources?path=…&source=…&override=…` with
 ///                    the raw file bytes as the body (binary, not multipart).
 ///  - Chunked upload: the same POST with `X-File-Chunk-Offset` /
-///                    `X-File-Total-Size` headers per chunk — see
+///                    `X-File-Total-Size` headers per chunk, plus the
+///                    file's `X-File-Upload-Session` (quantum v2.0.0+ needs
+///                    it; v1.x ignores it) — see
 ///                    [FileBrowserClient.uploadChunk].
 class TransferService {
   /// [localTree] reads files of a picked device folder (content URIs); it
@@ -311,6 +319,10 @@ class TransferService {
   /// a folder they are not sure of create it first
   /// ([FileBrowserClient.ensureDirectories]): a folder upload creates its
   /// tree or fails the batch; "Upload files" tries once and goes on.
+  ///
+  /// Either engine uploads under one fresh `X-File-Upload-Session`
+  /// ([FileBrowserClient.newUploadSessionId]) for the whole file, which
+  /// quantum v2.0.0+ requires on a chunk-mode POST.
   Future<String> upload({
     required FileBrowserClient client,
     required String remotePath,
@@ -318,12 +330,14 @@ class TransferService {
     required String token,
     bool override = false,
   }) async {
+    final sessionId = FileBrowserClient.newUploadSessionId();
     final size = await _sizeOf(source);
     if (needsChunkedUpload(size)) {
       return _uploadChunked(
         client: client,
         remotePath: remotePath,
         reader: _readerFor(source),
+        sessionId: sessionId,
         override: override,
       );
     }
@@ -332,6 +346,7 @@ class TransferService {
       url: client.uploadUri(remotePath, override: override).toString(),
       token: token,
       bytes: size.bytes,
+      sessionId: sessionId,
     );
     await FileDownloader().enqueue(task);
     return task.taskId;
@@ -361,6 +376,7 @@ class TransferService {
     required String url,
     required String token,
     required int bytes,
+    required String sessionId,
   }) async {
     switch (source) {
       case PathUploadSource(:final path):
@@ -375,7 +391,8 @@ class TransferService {
           baseDirectory: baseDirectory,
           httpRequestMethod: 'POST',
           post: 'binary',
-          headers: singlePostHeaders(token: token, bytes: bytes),
+          headers: singlePostHeaders(
+              token: token, bytes: bytes, sessionId: sessionId),
           group: _group,
           updates: Updates.statusAndProgress,
           retries: 3,
@@ -388,7 +405,10 @@ class TransferService {
           httpRequestMethod: 'POST',
           post: 'binary',
           headers: singlePostHeaders(
-              token: token, bytes: bytes, contentDispositionName: name),
+              token: token,
+              bytes: bytes,
+              sessionId: sessionId,
+              contentDispositionName: name),
           group: _group,
           updates: Updates.statusAndProgress,
           retries: 3,
@@ -400,6 +420,7 @@ class TransferService {
     required FileBrowserClient client,
     required String remotePath,
     required ChunkReader reader,
+    required String sessionId,
     required bool override,
   }) {
     final id = 'chunked-${_chunkedSeq++}-${DateTime.now().microsecondsSinceEpoch}';
@@ -408,6 +429,7 @@ class TransferService {
       remotePath: remotePath,
       reader: reader,
       id: id,
+      sessionId: sessionId,
       override: override,
     );
     _chunkedTasks[id] = task;
@@ -494,13 +516,19 @@ class TransferService {
   /// Rewrites [task]'s `Authorization` and chunk-mode headers for a Retry,
   /// with the source measured now ([_measureUpload]). Throws, and changes
   /// nothing, when the source cannot be measured. `Content-Disposition` is
-  /// not passed, so the stored one stays. [retry] calls this before it
-  /// enqueues; it is separate so tests can run it without the plugin.
+  /// not passed, so the stored one stays. The task's existing
+  /// `X-File-Upload-Session` is reused — quantum v2.0.0+ holds a session
+  /// claim on the destination path, and a different id while it is active is
+  /// refused with 409. [retry] calls this before it enqueues; it is separate
+  /// so tests can run it without the plugin.
   @visibleForTesting
   Future<void> refreshUploadHeaders(UploadTask task,
       {required String token}) async {
     final bytes = await _measureUpload(task);
-    task.headers.addAll(singlePostHeaders(token: token, bytes: bytes));
+    final sessionId = task.headers['X-File-Upload-Session'] ??
+        FileBrowserClient.newUploadSessionId();
+    task.headers.addAll(
+        singlePostHeaders(token: token, bytes: bytes, sessionId: sessionId));
   }
 
   /// The current byte length of an upload task's source. [UriUploadTask] is

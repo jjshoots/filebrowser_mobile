@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The release workflow
 version in `pubspec.yaml` is bumped on `main`, and uses the matching `## x.y.z`
 section of this file as the release notes.
 
+## Unreleased
+
+- Fix: uploads (share-to, "Upload files", folder upload) failed against
+  Filebrowser Quantum **2.x**. From v2.0.0 the server requires a chunk-mode
+  upload to name its session with an `X-File-Upload-Session` header; without
+  it the server refused every upload with `400` (the share-to flow then
+  retried it forever, showing "waiting to retry"). The app now sends one
+  session id per file — reused across retries and pause/resume. 1.x servers
+  ignore the header, so nothing changes there.
+
 ## 0.4.1
 
 - Fix: "Upload folder" said "No files found" for a folder of photos. The

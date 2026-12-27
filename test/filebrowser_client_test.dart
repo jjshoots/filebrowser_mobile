@@ -415,13 +415,15 @@ void main() {
   });
 
   group('chunked upload protocol', () {
-    test('uploadChunk posts raw bytes with offset/total headers', () async {
+    test('uploadChunk posts raw bytes with offset/total/session headers',
+        () async {
       final (client, adapter) = makeClient((_) => MockAdapter.json({}));
       final bytes = List<int>.generate(8, (i) => i);
       await client.uploadChunk('/dir/big.bin',
           offset: 16,
           totalSize: 24,
           bytes: Uint8List.fromList(bytes),
+          sessionId: 'sess-16',
           override: true);
       final req = adapter.requests.last;
       expect(req.method, 'POST');
@@ -431,15 +433,28 @@ void main() {
       expect(req.uri.queryParameters['override'], 'true');
       expect(req.headers['X-File-Chunk-Offset'], '16');
       expect(req.headers['X-File-Total-Size'], '24');
+      expect(req.headers['X-File-Upload-Session'], 'sess-16');
       expect(req.headers['Authorization'], 'Bearer $liveToken');
       expect(adapter.bodies.last, bytes);
     });
 
-    test('chunkModeHeaders spells the two chunk-mode headers', () {
-      expect(FileBrowserClient.chunkModeHeaders(offset: 0, totalSize: 7), {
-        'X-File-Chunk-Offset': '0',
-        'X-File-Total-Size': '7',
-      });
+    test('chunkModeHeaders spells the chunk-mode + session headers', () {
+      expect(
+          FileBrowserClient.chunkModeHeaders(
+              offset: 0, totalSize: 7, sessionId: 's1'),
+          {
+            'X-File-Chunk-Offset': '0',
+            'X-File-Total-Size': '7',
+            'X-File-Upload-Session': 's1',
+          });
+    });
+
+    test('newUploadSessionId is a distinct, header-safe token', () {
+      final a = FileBrowserClient.newUploadSessionId();
+      final b = FileBrowserClient.newUploadSessionId();
+      expect(a, isNot(b));
+      expect(a.length, lessThanOrEqualTo(128));
+      expect(a, matches(RegExp(r'^[A-Za-z0-9_-]+$')));
     });
 
     test('pauseUpload posts to /api/resources/pause with path + source',

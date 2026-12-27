@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -385,6 +386,12 @@ class FileBrowserClient {
   /// chunk performs the conflict check: 409 when the path exists and
   /// [override] is false.
   ///
+  /// Chunk mode also requires [sessionId] ([chunkModeHeaders]): from quantum
+  /// v2.0.0 the server claims an upload session on the destination path and
+  /// rejects a chunk-mode POST without `X-File-Upload-Session` with 400. The
+  /// same id must be used for every chunk of one file (a different id while a
+  /// claim is active is refused with 409); v1.x servers ignore the header.
+  ///
   /// Failure semantics (verified against v1.4.0-stable): a chunk aborted
   /// mid-body destroys the server's temp file, so after a transport error the
   /// upload must restart from offset 0. Only a graceful pause — [pauseUpload]
@@ -395,6 +402,7 @@ class FileBrowserClient {
     required int offset,
     required int totalSize,
     required Uint8List bytes,
+    required String sessionId,
     bool override = false,
     void Function(int sent, int total)? onSendProgress,
     CancelToken? cancelToken,
@@ -406,7 +414,8 @@ class FileBrowserClient {
       options: Options(
         headers: {
           ...?_bearer(),
-          ...chunkModeHeaders(offset: offset, totalSize: totalSize),
+          ...chunkModeHeaders(
+              offset: offset, totalSize: totalSize, sessionId: sessionId),
           Headers.contentLengthHeader: bytes.length,
           Headers.contentTypeHeader: 'application/octet-stream',
         },
@@ -416,19 +425,45 @@ class FileBrowserClient {
     );
   }
 
-  /// The two headers that switch an upload POST into chunk mode: the server
+  /// The headers that switch an upload POST into chunk mode: the server
   /// then writes the body to a temp file beside the target and moves it onto
-  /// the target only when `offset + body length` reaches [totalSize]. The one
-  /// spelling of the server's protocol: a misspelt header would silently fall
-  /// back to a plain POST, which writes straight to the target. Used by
-  /// [uploadChunk] and by the single-POST engine (one chunk of the whole
-  /// file, so a cut upload never leaves a partial file).
-  static Map<String, String> chunkModeHeaders(
-          {required int offset, required int totalSize}) =>
+  /// the target only when `offset + body length` reaches [totalSize]. These
+  /// are the one spelling of the server's protocol: a misspelt header would
+  /// silently fall back to a plain POST, which writes straight to the target.
+  /// Used by [uploadChunk] and by the single-POST engine (one chunk of the
+  /// whole file, so a cut upload never leaves a partial file).
+  ///
+  /// [sessionId] ([newUploadSessionId]) names the upload session: quantum
+  /// v2.0.0+ requires `X-File-Upload-Session` whenever chunk mode is used and
+  /// answers 400 without it, while v1.x ignores the unknown header.
+  static Map<String, String> chunkModeHeaders({
+    required int offset,
+    required int totalSize,
+    required String sessionId,
+  }) =>
       {
         'X-File-Chunk-Offset': '$offset',
         'X-File-Total-Size': '$totalSize',
+        'X-File-Upload-Session': sessionId,
       };
+
+  /// A fresh upload-session id for `X-File-Upload-Session`
+  /// ([chunkModeHeaders]). Random and opaque; the server accepts only
+  /// `[A-Za-z0-9_-]` up to 128 characters. One file's upload must reuse a
+  /// single id for all of its chunks (and across its automatic restarts), so
+  /// callers generate it once per upload, never per chunk.
+  static String newUploadSessionId() {
+    final rng = Random.secure();
+    final b = List<int>.generate(16, (_) => rng.nextInt(256));
+    b[6] = (b[6] & 0x0f) | 0x40; // version 4
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    String hex(int i) => b[i].toRadixString(16).padLeft(2, '0');
+    return '${hex(0)}${hex(1)}${hex(2)}${hex(3)}'
+        '-${hex(4)}${hex(5)}'
+        '-${hex(6)}${hex(7)}'
+        '-${hex(8)}${hex(9)}'
+        '-${hex(10)}${hex(11)}${hex(12)}${hex(13)}${hex(14)}${hex(15)}';
+  }
 
   /// Signals a graceful pause for the chunked upload at [path]
   /// (`POST /api/resources/pause`). The server truncates the in-flight chunk
