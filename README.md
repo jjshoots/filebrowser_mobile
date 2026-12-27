@@ -21,6 +21,10 @@ and sideload it, or build from source (see [Build & run](#build--run)). You
 need a running [Filebrowser Quantum](https://github.com/gtsteffaniak/filebrowser)
 server to connect to.
 
+Uploads work with both Filebrowser Quantum **1.x** and **2.x**: the app sends
+the `X-File-Upload-Session` header that 2.0.0+ requires on a chunk-mode upload,
+and 1.x servers simply ignore it.
+
 ## Screenshots
 
 <p align="center">
@@ -104,8 +108,8 @@ passed as query parameters (not URL segments), and every path-scoped call carrie
 | Checksum     | `GET /api/resources?path=<p>&source=<S>&checksum=<algo>`                  |
 | Download     | `GET /api/resources/download?source=<S>&file=<p>` (repeat `file=` + `algo=zip` to bundle) |
 | Preview      | `GET /api/resources/preview?source=<S>&path=<p>&size=<small\|large\|original>` |
-| Upload       | `POST /api/resources?path=<p>&source=<S>&override=…`, raw bytes as the body. The app always sends it as one chunk (`X-File-Chunk-Offset: 0`, `X-File-Total-Size: <bytes>`): the server then writes to a temp file and places it only when complete, so a cut upload leaves no partial file and never destroys the file it overwrites (a plain POST writes straight to the target) |
-| Chunked upload | same POST with `X-File-Chunk-Offset` / `X-File-Total-Size` headers per chunk; server finalizes on the last chunk. Chunk mode does not create missing parent folders. A large upload creates its own parent folder; a folder upload creates its whole tree first; "Upload files" creates the folder only when its listing reports it missing, best-effort |
+| Upload       | `POST /api/resources?path=<p>&source=<S>&override=…`, raw bytes as the body. The app always sends it as one chunk (`X-File-Chunk-Offset: 0`, `X-File-Total-Size: <bytes>`, `X-File-Upload-Session: <id>`): the server then writes to a temp file and places it only when complete, so a cut upload leaves no partial file and never destroys the file it overwrites (a plain POST writes straight to the target) |
+| Chunked upload | same POST with `X-File-Chunk-Offset` / `X-File-Total-Size` / `X-File-Upload-Session` headers per chunk; server finalizes on the last chunk, and one session id is reused for every chunk of a file (quantum v2.0.0+ rejects a chunk-mode POST without it; v1.x ignores the header). Chunk mode does not create missing parent folders. A large upload creates its own parent folder; a folder upload creates its whole tree first; "Upload files" creates the folder only when its listing reports it missing, best-effort |
 | Pause upload | `POST /api/resources/pause?path=<p>&source=<S>` (preserves the server-side partial for resume) |
 | New folder   | `POST /api/resources?path=<p>&source=<S>&isDir=true` (409 if the path exists) |
 | Delete       | `DELETE /api/resources?path=<p>&source=<S>`                               |

@@ -137,6 +137,11 @@ void main() {
       expect(req.uri.queryParameters['source'], 'files');
       expect(body, hasLength(expected.$2));
     }
+    // Every chunk carries ONE non-empty upload session (quantum v2.0.0+).
+    final sessions =
+        chunks.map((c) => c.$1.headers['X-File-Upload-Session']).toSet();
+    expect(sessions, hasLength(1));
+    expect(sessions.single, isNotEmpty);
     // Chunk bodies carry the right slices.
     expect(chunks[1].$2.first, 10);
     expect(chunks[2].$2.last, 24);

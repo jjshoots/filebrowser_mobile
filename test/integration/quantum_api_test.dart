@@ -124,6 +124,7 @@ void main() {
     final content = List<int>.generate(2500, (i) => i % 251);
     final file = p('chunked.bin');
     const chunkSize = 1000;
+    const sessionId = 'it-chunked';
     for (var offset = 0; offset < content.length; offset += chunkSize) {
       final end = (offset + chunkSize).clamp(0, content.length);
       await client.uploadChunk(
@@ -131,6 +132,7 @@ void main() {
         offset: offset,
         totalSize: content.length,
         bytes: Uint8List.fromList(content.sublist(offset, end)),
+        sessionId: sessionId,
       );
     }
     final got = await download(client.rawDownloadUri(file));
@@ -207,7 +209,10 @@ void main() {
     await upload(file, utf8.encode('existing'));
     await expectLater(
       () => client.uploadChunk(file,
-          offset: 0, totalSize: 4, bytes: Uint8List.fromList([1, 2, 3, 4])),
+          offset: 0,
+          totalSize: 4,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          sessionId: 'it-conflict'),
       throwsA(isA<DioException>()
           .having((e) => e.response?.statusCode, 'status', 409)),
     );
@@ -218,16 +223,21 @@ void main() {
     final file = p('chunked_paused.bin');
     final content = List<int>.generate(2000, (i) => (i * 7) % 256);
     // First chunk, then a graceful pause, then resume from the committed
-    // offset — the server must still assemble the full file correctly.
+    // offset — the server must still assemble the full file correctly. The
+    // same session id is reused across the pause (quantum v2.0.0+ keys the
+    // resume on it; a new id would be refused).
+    const sessionId = 'it-paused';
     await client.uploadChunk(file,
         offset: 0,
         totalSize: content.length,
-        bytes: Uint8List.fromList(content.sublist(0, 1000)));
+        bytes: Uint8List.fromList(content.sublist(0, 1000)),
+        sessionId: sessionId);
     await client.pauseUpload(file);
     await client.uploadChunk(file,
         offset: 1000,
         totalSize: content.length,
-        bytes: Uint8List.fromList(content.sublist(1000)));
+        bytes: Uint8List.fromList(content.sublist(1000)),
+        sessionId: sessionId);
     final got = await download(client.rawDownloadUri(file));
     expect(got, content);
   });

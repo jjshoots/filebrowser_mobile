@@ -92,6 +92,7 @@ class ChunkedUploadTask {
     required this.remotePath,
     required ChunkReader reader,
     required String id,
+    String? sessionId,
     this.override = false,
     this.chunkSize = defaultUploadChunkSize,
     this.maxAttempts = 5,
@@ -99,6 +100,7 @@ class ChunkedUploadTask {
   })  : _client = client,
         _reader = reader,
         _id = id,
+        _sessionId = sessionId ?? FileBrowserClient.newUploadSessionId(),
         assert(chunkSize > 0),
         assert(maxAttempts > 0);
 
@@ -115,6 +117,12 @@ class ChunkedUploadTask {
   final Duration retryBaseDelay;
 
   final String _id;
+
+  /// The quantum upload session for this file (`X-File-Upload-Session`),
+  /// fixed for the task's whole life so every chunk — across retries and
+  /// resumes — reuses one id (quantum v2.0.0+ requires it; see
+  /// [FileBrowserClient.newUploadSessionId]).
+  final String _sessionId;
 
   final _controller = StreamController<ChunkedUploadRecord>.broadcast();
 
@@ -239,6 +247,7 @@ class ChunkedUploadTask {
           remotePath,
           offset: _committed,
           totalSize: _total,
+          sessionId: _sessionId,
           bytes: bytes,
           override: override,
           cancelToken: token,
